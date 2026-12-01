@@ -17,6 +17,7 @@
   const listTable = $('#listTable');
   const listSummary = $('#listSummary');
   const viewButtons = ['#viewGraph', '#viewList'].map((selector) => $(selector));
+  const physicsToggle = $('#physicsToggle');
   const statusText = $('#statusText');
   const updatedText = $('#updatedText');
   const liveDot = $('#liveDot');
@@ -73,8 +74,11 @@
     coarse: false,
     viewMode: 'graph',
     // 力导向只在“预热”阶段运行：稳定后冻结，避免节点一直漂、取景失效
+    // 力导向：physics 是用户开关；physicsActive 表示当前还在迭代
+    physics: true,
+    physicsActive: true,
+    settleFrames: 0,
     simFrames: 0,
-    simActive: true,
     simSignature: '',
   };
 
@@ -135,8 +139,7 @@
     const nodeSignature = state.nodes.map((node) => node.id).sort().join('|');
     if (nodeSignature !== state.simSignature) {
       state.simSignature = nodeSignature;
-      state.simFrames = 0;
-      state.simActive = true;
+      wakePhysics();
     }
     state.edges = (data.edges || []).map((edge) => ({ ...edge }));
     state.graph = data;
@@ -428,6 +431,35 @@
         resizeCanvas();
         fitView();
       });
+    }
+  }
+
+  // --- 力导向开关 -------------------------------------------------------
+
+  function applyPhysicsUI() {
+    physicsToggle.setAttribute('aria-pressed', state.physics ? 'true' : 'false');
+    physicsToggle.title = state.physics
+      ? '力导向已开启，点击冻结布局'
+      : '力导向已关闭，点击重新布局';
+  }
+
+  function wakePhysics() {
+    state.simFrames = 0;
+    state.settleFrames = 0;
+    state.physicsActive = true;
+  }
+
+  function setPhysics(enabled, options = {}) {
+    state.physics = Boolean(enabled);
+    applyPhysicsUI();
+    if (!options.silent) {
+      try { localStorage.setItem('msp-physics', state.physics ? '1' : '0'); } catch { /* 隐私模式忽略 */ }
+    }
+    if (state.physics) {
+      wakePhysics();
+      if (state.nodes.length) draw();
+    } else {
+      state.physicsActive = false;
     }
   }
 
@@ -825,6 +857,8 @@
     } else if (state.pan && !state.moved) {
       closeDetails();
     }
+    // 拖完节点松手：让弹簧重新收敛（力导向关闭时保持手动位置）
+    if (state.drag && state.moved && state.physics) wakePhysics();
     state.drag = null;
     state.pan = null;
   }
@@ -880,9 +914,10 @@
       a.vx += fx; a.vy += fy;
       b.vx -= fx; b.vy -= fy;
     }
+    const centering = 0.0018 * Math.max(0.2, 1 - state.simFrames / 300);
     for (const node of nodes) {
-      node.vx -= node.x * 0.0018;
-      node.vy -= node.y * 0.0018;
+      node.vx -= node.x * centering;
+      node.vy -= node.y * centering;
       node.vx *= 0.86;
       node.vy *= 0.86;
       const speed = Math.hypot(node.vx, node.vy);
@@ -897,17 +932,27 @@
     }
   }
 
-  //: 预热帧数（60fps 下约 3.3 秒），稳定后停止模拟
-  const WARMUP_FRAMES = 200;
+  //: 布局预算：最多迭代约 5 秒（60fps）；提前静稳则立即停止
+  const SETTLE_ENERGY = 1.5;
+  const SETTLE_FRAMES = 20;
+  const MAX_SIM_FRAMES = 300;
 
   function loop() {
     if (state.viewMode === 'graph') {
-      if (state.nodes.length && state.simActive) {
+      if (state.nodes.length && state.physics && state.physicsActive) {
         simulate();
         state.simFrames += 1;
-        if (state.simFrames >= WARMUP_FRAMES) {
-          state.simActive = false;
-          fitView();
+        const energy = state.nodes.reduce(
+          (sum, node) => sum + Math.hypot(node.vx || 0, node.vy || 0), 0);
+        state.settleFrames = energy < SETTLE_ENERGY ? state.settleFrames + 1 : 0;
+        if (state.settleFrames >= SETTLE_FRAMES || state.simFrames >= MAX_SIM_FRAMES) {
+          state.physicsActive = false;
+          for (const node of state.nodes) {
+            node.vx = 0;
+            node.vy = 0;
+          }
+          // 用户正在拖拽/平移时不要抢镜头
+          if (!state.drag && !state.pan) fitView();
         }
       }
       draw();
@@ -940,6 +985,7 @@
     viewButtons.forEach((button) => {
       button.addEventListener('click', () => setView(button.dataset.view));
     });
+    physicsToggle.addEventListener('click', () => setPhysics(!state.physics));
     listTable.addEventListener('click', (event) => {
       const row = event.target.closest('[data-node-id]');
       if (row) selectNode(row.dataset.nodeId);
@@ -1024,6 +1070,10 @@
     try { savedView = localStorage.getItem('msp-view'); } catch { /* 隐私模式忽略 */ }
     state.viewMode = (params.get('view') || savedView) === 'list' ? 'list' : 'graph';
     applyViewMode();
+
+    let savedPhysics = null;
+    try { savedPhysics = localStorage.getItem('msp-physics'); } catch { /* 隐私模式忽略 */ }
+    setPhysics((params.get('physics') || savedPhysics) !== '0', { silent: true });
 
     // 触摸设备：放大命中半径、标签字号，并切到触摸提示文案
     const coarseQuery = window.matchMedia('(pointer: coarse)');
