@@ -1,0 +1,8 @@
+{
+  "site": "school-a",
+  "listen": "127.0.0.1:8090",
+  "overlay": "../topology.json",
+  "accept": {"sites": ["school-a"]},
+  "offline_after": 30,
+  "forget_after": 600
+}

@@ -1,0 +1,1058 @@
+(() => {
+  'use strict';
+
+  const $ = (selector) => document.querySelector(selector);
+  const canvas = $('#graph');
+  const ctx = canvas.getContext('2d');
+  const details = $('#details');
+  const detailBody = $('#detailBody');
+  const detailName = $('#detailName');
+  const search = $('#search');
+  const networkPicker = $('#networkPicker');
+  const networkTrigger = $('#networkTrigger');
+  const networkValue = $('#networkValue');
+  const networkMenu = $('#networkMenu');
+  const graphCard = $('#graphCard');
+  const listCard = $('#listCard');
+  const listTable = $('#listTable');
+  const listSummary = $('#listSummary');
+  const viewButtons = ['#viewGraph', '#viewList'].map((selector) => $(selector));
+  const statusText = $('#statusText');
+  const updatedText = $('#updatedText');
+  const liveDot = $('#liveDot');
+  const channels = $('#channels');
+
+  const FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+  const COLORS = {
+    focus: '#d9534f',
+    focusBorder: '#a94442',
+    online: '#8fb8e8',
+    onlineBorder: '#4a78b8',
+    offline: '#c2ccd6',
+    offlineBorder: '#8a97a6',
+    edge: '#6f9bc9',
+    discovered: '#b7c9dd',
+    ink: '#1c2f45',
+    muted: '#6b7f95',
+    labelBg: 'rgba(255,255,255,0.88)',
+  };
+
+  const BASE_POSITIONS = {
+    pi: [0, 0],
+    cloud: [270, 0],
+    'pi-docs': [-235, -175],
+    'cloud-docs': [235, -175],
+    'pi-metrics': [-235, 175],
+    'cloud-metrics': [235, 175],
+    'test-alpha': [470, -150],
+    'test-beta': [470, 150],
+    'test-gamma': [650, 0],
+    'test-delta': [920, -200],
+    'test-epsilon': [920, 200],
+    'test-zeta': [1100, -100],
+    'test-eta': [1100, 100],
+  };
+
+  const state = {
+    graph: null,
+    nodes: [],
+    edges: [],
+    selected: null,
+    hover: null,
+    query: '',
+    network: 'all',
+    networkKey: '',
+    transform: { x: 0, y: 0, k: 1 },
+    initialized: false,
+    loading: false,
+    drag: null,
+    pan: null,
+    moved: false,
+    dpr: 1,
+    pendingHash: null,
+    coarse: false,
+    viewMode: 'graph',
+    // 力导向只在“预热”阶段运行：稳定后冻结，避免节点一直漂、取景失效
+    simFrames: 0,
+    simActive: true,
+    simSignature: '',
+  };
+
+  // 触摸交互：活动指针 + 双指缩放状态
+  const activePointers = new Map();
+  let pinchState = null;
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[char]));
+  }
+
+  function formatTime(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return date.toLocaleTimeString('zh-CN', { hour12: false });
+  }
+
+  async function fetchJSON(url) {
+    const response = await fetch(url, { cache: 'no-store' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data;
+  }
+
+  function initialPosition(node, index, total) {
+    const base = BASE_POSITIONS[node.id] || BASE_POSITIONS[node.node_id] || null;
+    if (base) return { x: base[0], y: base[1], vx: 0, vy: 0 };
+    const angle = (index / Math.max(1, total)) * Math.PI * 2;
+    return { x: Math.cos(angle) * 240, y: Math.sin(angle) * 180, vx: 0, vy: 0 };
+  }
+
+  function mergeGraph(data) {
+    const previous = new Map(state.nodes.map((node) => [node.id, node]));
+    state.nodes = (data.nodes || []).map((node, index) => {
+      const old = previous.get(node.id);
+      const position = old
+        ? { x: old.x, y: old.y, vx: old.vx || 0, vy: old.vy || 0 }
+        : initialPosition(node, index, (data.nodes || []).length);
+      return { ...node, ...position };
+    });
+    // 跨设备同名节点：标签带上设备名，避免两张卡片看起来一模一样
+    const nameCounts = new Map();
+    state.nodes.forEach((node) => {
+      const key = node.node_id || node.id;
+      nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
+    });
+    state.nodes.forEach((node) => {
+      const key = node.node_id || node.id;
+      if ((nameCounts.get(key) || 0) > 1 && node.device && !String(node.label || '').includes('@')) {
+        node.label = `${node.label || node.id} @ ${node.device}`;
+      }
+    });
+
+    // 节点集合变了才重新预热布局；单纯状态刷新不搅动画面
+    const nodeSignature = state.nodes.map((node) => node.id).sort().join('|');
+    if (nodeSignature !== state.simSignature) {
+      state.simSignature = nodeSignature;
+      state.simFrames = 0;
+      state.simActive = true;
+    }
+    state.edges = (data.edges || []).map((edge) => ({ ...edge }));
+    state.graph = data;
+    syncNetworkOptions();
+
+    const shownIds = new Set(visibleNodes().map((node) => node.id));
+    if (!state.selected || !shownIds.has(state.selected)) {
+      const focus = state.nodes.find((node) => node.id === data.focus_node && shownIds.has(node.id));
+      state.selected = focus ? focus.id : (shownIds.size ? Array.from(shownIds)[0] : null);
+    }
+
+    updateStatus();
+    renderList();
+
+    const channelMap = new Map();
+    state.nodes.forEach((node) => {
+      if (!node.channel) return;
+      channelMap.set(node.channel, (channelMap.get(node.channel) || 0) + 1);
+    });
+    channels.innerHTML = Array.from(channelMap.entries())
+      .map(([name, count]) => `<span class="chip">${escapeHtml(name)} · ${count}</span>`)
+      .join('');
+
+    if (!state.initialized) {
+      state.initialized = true;
+      requestAnimationFrame(() => {
+        resizeCanvas();
+        fitView();
+      });
+    }
+
+    if (state.pendingHash) {
+      const pending = state.pendingHash;
+      state.pendingHash = null;
+      handleHash(pending);
+    } else if (!details.hidden && state.selected) {
+      showDetails(state.selected, { silent: true });
+    }
+  }
+
+  async function loadGraph() {
+    if (state.loading) return;
+    state.loading = true;
+    try {
+      const data = await fetchJSON('api/graph');
+      mergeGraph(data);
+      if (details.hidden) draw();
+    } catch (error) {
+      statusText.textContent = `连接失败：${error.message}`;
+      liveDot.classList.remove('online');
+    } finally {
+      state.loading = false;
+    }
+  }
+
+  function resizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(1, Math.round(rect.width));
+    const height = Math.max(1, Math.round(rect.height));
+    const dpr = window.devicePixelRatio || 1;
+    state.dpr = dpr;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function nodeRadius(node) {
+    const bump = state.coarse ? 5 : 0;
+    return (node.id === state.selected ? 28 : 22) + bump;
+  }
+
+  function screenPoint(node) {
+    const { x, y, k } = state.transform;
+    return { x: x + node.x * k, y: y + node.y * k };
+  }
+
+  function fitView() {
+    const shown = visibleNodes();
+    if (!shown.length) return;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (width < 10 || height < 10) return;
+
+    const xs = shown.map((node) => node.x);
+    const ys = shown.map((node) => node.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const rangeX = Math.max(1, maxX - minX);
+    const rangeY = Math.max(1, maxY - minY);
+    const pad = 110;
+    const k = Math.max(0.45, Math.min(1.3, (width - pad) / rangeX, (height - pad) / rangeY));
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    state.transform = {
+      k,
+      x: width / 2 - cx * k,
+      y: height / 2 - cy * k,
+    };
+    draw();
+  }
+
+  function isMatch(node) {
+    if (!state.query) return true;
+    const haystack = `${node.id} ${node.label || ''} ${node.role || ''} ${node.endpoint || ''} ${node.channel || ''}`.toLowerCase();
+    return haystack.includes(state.query);
+  }
+
+  // --- 网络筛选 ---------------------------------------------------------
+  // 一个“网络”= topology.json 里的一个 channel；节点和边都带 channel 字段。
+
+  function nodeVisible(node) {
+    return state.network === 'all' || node.channel === state.network;
+  }
+
+  function visibleNodes() {
+    return state.nodes.filter(nodeVisible);
+  }
+
+  function visibleEdges() {
+    const shown = new Set(visibleNodes().map((node) => node.id));
+    return state.edges.filter((edge) => shown.has(edge.source) && shown.has(edge.target));
+  }
+
+  function updateStatus() {
+    const shown = visibleNodes();
+    const online = shown.filter((node) => node.status === 'online').length;
+    const channelCount = new Set(state.nodes.map((node) => node.channel).filter(Boolean)).size;
+    const graph = state.graph || {};
+    const viewLabel = { global: '全局', 'local-only': '仅本机', 'overlay-only': '仅静态配置' }[graph.view] || '';
+    const devices = Array.isArray(graph.devices) ? graph.devices.length : 0;
+    const deviceText = devices ? ` · ${devices} 台设备` : '';
+    statusText.textContent = state.network === 'all'
+      ? `${viewLabel ? viewLabel + deviceText + ' · ' : ''}${state.nodes.length} 个节点 · ${channelCount} 条通道 · ${online} 在线`
+      : `${state.network} · ${shown.length} 个节点 · ${online} 在线`;
+    updatedText.textContent = `更新 ${formatTime(graph.generated_at)}`;
+    liveDot.classList.toggle('online', online > 0);
+  }
+
+  function networkGroups() {
+    const names = [];
+    const counts = new Map();
+    for (const node of state.nodes) {
+      if (!node.channel) continue;
+      if (!counts.has(node.channel)) {
+        names.push(node.channel);
+        counts.set(node.channel, 0);
+      }
+      counts.set(node.channel, counts.get(node.channel) + 1);
+    }
+    return { names, counts };
+  }
+
+  function networkCaption(counts) {
+    if (state.network === 'all') return `全部网络 · ${state.nodes.length} 节点`;
+    return `${state.network} · ${counts.get(state.network) || 0} 节点`;
+  }
+
+  function syncNetworkOptions() {
+    const { names, counts } = networkGroups();
+    if (state.network !== 'all' && !counts.has(state.network)) state.network = 'all';
+
+    const signature = `${state.nodes.length}|${names.map((name) => `${name}:${counts.get(name)}`).join(',')}`;
+    if (signature !== state.networkKey) {
+      state.networkKey = signature;
+      const entries = [
+        { value: 'all', label: '全部网络', count: state.nodes.length },
+        ...names.map((name) => ({ value: name, label: name, count: counts.get(name) })),
+      ];
+      networkMenu.innerHTML = entries.map((entry) => `
+        <button class="network-option" type="button" role="option"
+                data-network="${escapeHtml(entry.value)}" aria-selected="false">
+          <span class="network-option-name">${escapeHtml(entry.label)}</span>
+          <span class="network-option-count">${entry.count}</span>
+        </button>
+      `).join('');
+    }
+
+    networkMenu.querySelectorAll('[data-network]').forEach((option) => {
+      option.setAttribute('aria-selected', option.dataset.network === state.network ? 'true' : 'false');
+    });
+    const caption = networkCaption(counts);
+    networkValue.textContent = caption;
+    networkTrigger.title = caption;
+  }
+
+  function openNetworkMenu() {
+    if (!networkMenu.hidden) return;
+    networkMenu.hidden = false;
+    networkPicker.dataset.open = 'true';
+    networkTrigger.setAttribute('aria-expanded', 'true');
+    const current = networkMenu.querySelector('[aria-selected="true"]')
+      || networkMenu.querySelector('[data-network]');
+    if (current) current.focus();
+  }
+
+  function closeNetworkMenu(restoreFocus = false) {
+    if (networkMenu.hidden) return;
+    networkMenu.hidden = true;
+    networkPicker.dataset.open = 'false';
+    networkTrigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) networkTrigger.focus();
+  }
+
+  function selectNetwork(name) {
+    state.network = name || 'all';
+    state.hover = null;
+    const shown = visibleNodes();
+    if (!state.selected || !shown.some((node) => node.id === state.selected)) {
+      state.selected = shown.length ? shown[0].id : null;
+      if (!details.hidden) {
+        if (state.selected) showDetails(state.selected);
+        else closeDetails();
+      }
+    }
+    syncNetworkOptions();
+    closeNetworkMenu();
+    updateStatus();
+    fitView();
+    renderList();
+  }
+
+  // --- 列表视图 ---------------------------------------------------------
+
+  function statusLabel(status) {
+    return ({
+      online: '在线',
+      offline: '离线',
+      unreachable: '失联',
+      unknown: '未知',
+    })[status] || '未知';
+  }
+
+  function renderList() {
+    if (state.viewMode !== 'list') return;
+    const shown = visibleNodes().filter(isMatch);
+    shown.sort((a, b) => {
+      const keyA = `${a.device || ''}|${a.channel || ''}|${a.node_id || a.id}`;
+      const keyB = `${b.device || ''}|${b.channel || ''}|${b.node_id || b.id}`;
+      return keyA.localeCompare(keyB, 'zh-CN');
+    });
+    const online = shown.filter((node) => node.status === 'online').length;
+    const scope = state.network === 'all' ? '' : ` · ${state.network}`;
+    listSummary.textContent = `${shown.length} 个节点 · ${online} 在线${scope}`;
+
+    if (!shown.length) {
+      listTable.innerHTML = '<div class="list-empty">没有匹配的节点</div>';
+      return;
+    }
+
+    listTable.innerHTML = shown.map((node) => {
+      const status = statusLabel(node.status);
+      const tags = [
+        node.is_self ? '<span class="row-tag">本机</span>' : '',
+        node.fresh === false ? '<span class="row-tag">声明过期</span>' : '',
+      ].join('');
+      return `
+        <button class="node-row is-${escapeHtml(node.status || 'unknown')}" type="button"
+                role="listitem" data-node-id="${escapeHtml(node.id)}">
+          <span class="row-dot"></span>
+          <span class="row-name">${escapeHtml(node.label || node.node_id || node.id)}${tags}</span>
+          <span class="row-meta">${escapeHtml(node.device || '—')} · ${escapeHtml(node.channel || '—')}</span>
+          <span class="row-endpoint">${escapeHtml(node.endpoint || '—')}</span>
+          <span class="row-status">${escapeHtml(status)}</span>
+        </button>`;
+    }).join('');
+  }
+
+  function applyViewMode() {
+    const isList = state.viewMode === 'list';
+    graphCard.hidden = isList;
+    listCard.hidden = !isList;
+    viewButtons.forEach((button) => {
+      button.setAttribute('aria-pressed', button.dataset.view === state.viewMode ? 'true' : 'false');
+    });
+  }
+
+  function setView(mode, options = {}) {
+    state.viewMode = mode === 'list' ? 'list' : 'graph';
+    applyViewMode();
+    if (!options.silent) {
+      try { localStorage.setItem('msp-view', state.viewMode); } catch { /* 隐私模式忽略 */ }
+    }
+    if (state.viewMode === 'list') {
+      renderList();
+    } else {
+      requestAnimationFrame(() => {
+        resizeCanvas();
+        fitView();
+      });
+    }
+  }
+
+  function draw() {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const { k } = state.transform;
+    const shownNodes = visibleNodes();
+    const shownEdges = visibleEdges();
+    const byId = new Map(shownNodes.map((node) => [node.id, node]));
+
+    // Edges first.
+    for (const edge of shownEdges) {
+      const source = byId.get(edge.source);
+      const target = byId.get(edge.target);
+      if (!source || !target) continue;
+      const a = screenPoint(source);
+      const b = screenPoint(target);
+      const connected = edge.kind === 'connected';
+      const dim = state.query && !isMatch(source) && !isMatch(target);
+      ctx.save();
+      ctx.globalAlpha = dim ? 0.12 : 0.85;
+      ctx.strokeStyle = connected ? COLORS.edge : COLORS.discovered;
+      ctx.lineWidth = connected ? 1.8 : 1.2;
+      ctx.setLineDash(connected ? [] : [5, 6]);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.restore();
+
+      if (k > 0.5) {
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+        const label = edge.label || (connected ? '已连接' : '已发现');
+        ctx.save();
+        ctx.font = `${10 + (state.coarse ? 1 : 0)}px ${FONT}`;
+        const textWidth = ctx.measureText(label).width;
+        const boxWidth = textWidth + 14;
+        const boxHeight = 18;
+        ctx.fillStyle = COLORS.labelBg;
+        ctx.strokeStyle = connected ? '#cfe0f1' : '#e3ebf4';
+        ctx.lineWidth = 1;
+        roundRect(ctx, mx - boxWidth / 2, my - boxHeight / 2, boxWidth, boxHeight, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = connected ? '#4f739b' : '#8a9aab';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, mx, my + 0.5);
+        ctx.restore();
+      }
+    }
+
+    // Nodes.
+    for (const node of shownNodes) {
+      const point = screenPoint(node);
+      const radius = nodeRadius(node) * k;
+      if (radius < 3) continue;
+      const selected = node.id === state.selected;
+      const hovered = node.id === state.hover;
+      const online = node.status === 'online';
+      const dim = state.query && !isMatch(node);
+
+      ctx.save();
+      ctx.globalAlpha = dim ? 0.18 : 1;
+
+      if (selected || hovered) {
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, radius + 7, 0, Math.PI * 2);
+        ctx.fillStyle = selected ? 'rgba(217, 83, 79, 0.12)' : 'rgba(74, 120, 184, 0.10)';
+        ctx.fill();
+      }
+
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = selected ? COLORS.focus : online ? COLORS.online : COLORS.offline;
+      ctx.shadowColor = 'rgba(38, 64, 94, 0.22)';
+      ctx.shadowBlur = selected ? 18 : 9;
+      ctx.shadowOffsetY = 3;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+
+      ctx.lineWidth = selected ? 2.5 : 1.5;
+      ctx.strokeStyle = selected ? COLORS.focusBorder : online ? COLORS.onlineBorder : COLORS.offlineBorder;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(point.x + radius * 0.66, point.y - radius * 0.66, Math.max(3, 4.2 * k), 0, Math.PI * 2);
+      ctx.fillStyle = online ? '#2f9e6b' : '#9aa7b5';
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // Labels on top.
+    for (const node of shownNodes) {
+      const point = screenPoint(node);
+      const radius = nodeRadius(node) * k;
+      const dim = state.query && !isMatch(node);
+      ctx.save();
+      ctx.globalAlpha = dim ? 0.22 : 1;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = node.id === state.selected ? '#8f2f2b' : COLORS.ink;
+      ctx.font = `${node.id === state.selected ? 600 : 500} ${Math.max(10, 11.5 * k) + (state.coarse ? 2 : 0)}px ${FONT}`;
+      ctx.fillText(node.label || node.id, point.x, point.y + radius + 9);
+      if (k > 0.62) {
+        ctx.fillStyle = '#7a8ea3';
+        ctx.font = `${Math.max(8, 9 * k) + (state.coarse ? 1.5 : 0)}px ${FONT}`;
+        ctx.fillText(node.role || '', point.x, point.y + radius + 23);
+      }
+      ctx.restore();
+    }
+  }
+
+  function roundRect(context, x, y, width, height, radius) {
+    const r = Math.min(radius, width / 2, height / 2);
+    context.beginPath();
+    context.moveTo(x + r, y);
+    context.arcTo(x + width, y, x + width, y + height, r);
+    context.arcTo(x + width, y + height, x, y + height, r);
+    context.arcTo(x, y + height, x, y, r);
+    context.arcTo(x, y, x + width, y, r);
+    context.closePath();
+  }
+
+  function hitNode(clientX, clientY, pad = 6) {
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const { k } = state.transform;
+    const shown = visibleNodes();
+    for (let index = shown.length - 1; index >= 0; index -= 1) {
+      const node = shown[index];
+      const point = screenPoint(node);
+      // 触摸时放大命中半径：手指尖比鼠标指针粗得多
+      const radius = Math.max(nodeRadius(node) * k + pad, pad + 14);
+      if ((x - point.x) ** 2 + (y - point.y) ** 2 <= radius ** 2) return node;
+    }
+    return null;
+  }
+
+  function pointerPad(event) {
+    return (event.pointerType === 'touch' || state.coarse) ? 24 : 6;
+  }
+
+  function selectNode(id) {
+    state.selected = id;
+    const hash = `#/node/${encodeURIComponent(id)}`;
+    if (window.location.hash !== hash) {
+      window.location.hash = hash;
+    } else {
+      showDetails(id);
+    }
+    draw();
+  }
+
+  function showDetails(id, options = {}) {
+    if (!state.graph) return;
+    const node = state.nodes.find((item) => item.id === id);
+    if (!node) return;
+    // 深链接 / 跳转到别的网络的节点时，自动把筛选切到它所在的网络
+    if (!nodeVisible(node)) {
+      state.network = node.channel || 'all';
+      syncNetworkOptions();
+      updateStatus();
+    }
+    state.selected = id;
+    details.hidden = false;
+    detailName.textContent = node.label || node.id;
+
+    const render = (data) => {
+      const STATUS = { online: '在线', offline: '离线', unreachable: '失联', unknown: '未知' };
+      const status = STATUS[data.status] || '未知';
+      const statusClass = data.status === 'online' ? 'online' : 'offline';
+      const peers = Array.isArray(data.peers) ? data.peers : [];
+      const tools = Array.isArray(data.tools) ? data.tools : [];
+      detailBody.innerHTML = `
+        <div class="detail-status">
+          <span class="badge ${statusClass}"><span class="badge-dot"></span>${status}</span>
+          <span class="detail-role">${escapeHtml(data.role || '')}</span>
+        </div>
+        <p class="detail-desc">${escapeHtml(data.description || '')}</p>
+        <dl class="detail-grid">
+          <dt>node_id</dt><dd>${escapeHtml(data.node_id || data.msp_node_id || data.id)}</dd>
+          ${data.device ? `<dt>设备</dt><dd>${escapeHtml(data.device)}</dd>` : ''}
+          ${data.source ? `<dt>来源</dt><dd>${escapeHtml(data.source)}</dd>` : ''}
+          <dt>通道</dt><dd>${escapeHtml(data.channel || '—')}</dd>
+          <dt>endpoint</dt><dd>${escapeHtml(data.endpoint || '—')}</dd>
+          <dt>transport</dt><dd>${escapeHtml(data.transport || '—')}</dd>
+          ${data.service ? `<dt>服务</dt><dd>${escapeHtml(data.service)}</dd>` : ''}
+          ${data.fresh === false ? '<dt>声明</dt><dd>已过期（租约超时）</dd>' : ''}
+          ${data.last_seen ? `<dt>最近声明</dt><dd>${escapeHtml(formatTime(data.last_seen))}</dd>` : ''}
+          <dt>检查时间</dt><dd>${escapeHtml(formatTime(data.checked_at || data.generated_at))}</dd>
+        </dl>
+        <div class="section-label">能力 / 工具</div>
+        <div class="tool-list">${tools.length ? tools.map((tool) => `<span class="tool">${escapeHtml(tool)}</span>`).join('') : '<span class="empty">未提供</span>'}</div>
+        <div class="section-label">对端 / 通道</div>
+        <div class="peer-list">
+          ${peers.length ? peers.map((peer) => `
+            <button class="peer" type="button" data-node="${escapeHtml(peer.id)}">
+              <span>${escapeHtml(peer.id)}</span>
+              <small>${escapeHtml(peer.edge && peer.edge.kind === 'connected' ? '已连接' : '已发现')}</small>
+            </button>
+          `).join('') : '<span class="empty">当前没有对端</span>'}
+        </div>
+        <div class="detail-actions">
+          <button class="btn ghost" id="copyEndpoint" type="button">复制 endpoint</button>
+          <button class="btn" id="focusButton" type="button">设为焦点</button>
+        </div>
+      `;
+
+      detailBody.querySelectorAll('[data-node]').forEach((button) => {
+        button.addEventListener('click', () => selectNode(button.getAttribute('data-node')));
+      });
+      const copyButton = detailBody.querySelector('#copyEndpoint');
+      if (copyButton) {
+        copyButton.addEventListener('click', async () => {
+          const text = data.endpoint || '';
+          try {
+            await navigator.clipboard.writeText(text);
+            copyButton.textContent = '已复制';
+          } catch {
+            copyButton.textContent = text;
+          }
+          window.setTimeout(() => { copyButton.textContent = '复制 endpoint'; }, 1400);
+        });
+      }
+      const focusButton = detailBody.querySelector('#focusButton');
+      if (focusButton) {
+        focusButton.addEventListener('click', () => selectNode(data.id));
+      }
+    };
+
+    // Render from current graph immediately, then enrich from /api/node.
+    const localPeers = state.edges
+      .filter((edge) => edge.source === id || edge.target === id)
+      .map((edge) => ({
+        id: edge.source === id ? edge.target : edge.source,
+        edge,
+      }));
+    render({ ...node, peers: localPeers });
+
+    fetchJSON(`api/node/${encodeURIComponent(id)}`)
+      .then((data) => {
+        if (state.selected === id) render(data);
+      })
+      .catch(() => {});
+
+    if (options.silent) return;
+    canvas.focus();
+  }
+
+  function closeDetails() {
+    details.hidden = true;
+    detailBody.innerHTML = '';
+    if (window.location.hash.startsWith('#/node/')) {
+      history.replaceState(null, '', '#');
+    }
+    draw();
+  }
+
+  function handleHash(hash = window.location.hash) {
+    const match = hash.match(/^#\/node\/(.+)$/);
+    if (!match) {
+      closeDetails();
+      return;
+    }
+    const id = decodeURIComponent(match[1]);
+    if (state.initialized) {
+      showDetails(id);
+      draw();
+    } else {
+      state.pendingHash = hash;
+    }
+  }
+
+  function onPointerDown(event) {
+    if (event.button !== undefined && event.button !== 0) return;
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    canvas.setPointerCapture(event.pointerId);
+    canvas.classList.add('dragging');
+    state.moved = false;
+
+    // 第二根手指落下 → 进入双指缩放/平移
+    if (activePointers.size === 2) {
+      const [a, b] = Array.from(activePointers.values());
+      pinchState = {
+        distance: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+        midX: (a.x + b.x) / 2,
+        midY: (a.y + b.y) / 2,
+        transform: { ...state.transform },
+      };
+      state.drag = null;
+      state.pan = null;
+      state.hover = null;
+      return;
+    }
+    if (activePointers.size > 2) return;
+
+    const node = hitNode(event.clientX, event.clientY, pointerPad(event));
+    if (node) {
+      state.drag = {
+        node,
+        startX: event.clientX,
+        startY: event.clientY,
+        nodeX: node.x,
+        nodeY: node.y,
+      };
+      state.pan = null;
+    } else {
+      state.drag = null;
+      state.pan = {
+        startX: event.clientX,
+        startY: event.clientY,
+        tx: state.transform.x,
+        ty: state.transform.y,
+      };
+    }
+  }
+
+  function onPointerMove(event) {
+    if (activePointers.has(event.pointerId)) {
+      activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+
+    // 双指：缩放（以两指中点为锚）+ 跟随中点平移
+    if (pinchState && activePointers.size >= 2) {
+      const [a, b] = Array.from(activePointers.values());
+      const distance = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const midX = (a.x + b.x) / 2;
+      const midY = (a.y + b.y) / 2;
+      const rect = canvas.getBoundingClientRect();
+      const old = pinchState.transform;
+      const k = Math.max(0.4, Math.min(2.4, old.k * (distance / pinchState.distance)));
+      const anchorX = (pinchState.midX - rect.left - old.x) / old.k;
+      const anchorY = (pinchState.midY - rect.top - old.y) / old.k;
+      state.transform = {
+        k,
+        x: midX - rect.left - anchorX * k,
+        y: midY - rect.top - anchorY * k,
+      };
+      state.moved = true;
+      draw();
+      return;
+    }
+
+    if (state.drag) {
+      const dx = (event.clientX - state.drag.startX) / state.transform.k;
+      const dy = (event.clientY - state.drag.startY) / state.transform.k;
+      if (Math.abs(event.clientX - state.drag.startX) + Math.abs(event.clientY - state.drag.startY) > 4) {
+        state.moved = true;
+      }
+      state.drag.node.x = state.drag.nodeX + dx;
+      state.drag.node.y = state.drag.nodeY + dy;
+      state.drag.node.vx = 0;
+      state.drag.node.vy = 0;
+      draw();
+      return;
+    }
+    if (state.pan) {
+      if (Math.abs(event.clientX - state.pan.startX) + Math.abs(event.clientY - state.pan.startY) > 4) {
+        state.moved = true;
+      }
+      state.transform.x = state.pan.tx + (event.clientX - state.pan.startX);
+      state.transform.y = state.pan.ty + (event.clientY - state.pan.startY);
+      draw();
+      return;
+    }
+    const node = hitNode(event.clientX, event.clientY, pointerPad(event));
+    const next = node ? node.id : null;
+    if (next !== state.hover) {
+      state.hover = next;
+      canvas.style.cursor = node ? 'pointer' : 'grab';
+      draw();
+    }
+  }
+
+  function onPointerUp(event) {
+    activePointers.delete(event.pointerId);
+    if (activePointers.size < 2) pinchState = null;
+    canvas.classList.remove('dragging');
+    try { canvas.releasePointerCapture(event.pointerId); } catch {}
+    if (state.drag && !state.moved) {
+      selectNode(state.drag.node.id);
+    } else if (state.pan && !state.moved) {
+      closeDetails();
+    }
+    state.drag = null;
+    state.pan = null;
+  }
+
+  function onWheel(event) {
+    event.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const sx = event.clientX - rect.left;
+    const sy = event.clientY - rect.top;
+    const old = state.transform;
+    const factor = Math.exp(-event.deltaY * 0.0012);
+    const k = Math.max(0.4, Math.min(2.4, old.k * factor));
+    const wx = (sx - old.x) / old.k;
+    const wy = (sy - old.y) / old.k;
+    state.transform = {
+      k,
+      x: sx - wx * k,
+      y: sy - wy * k,
+    };
+    draw();
+  }
+
+  function simulate() {
+    const nodes = state.nodes;
+    if (nodes.length < 2) return;
+    for (let i = 0; i < nodes.length; i += 1) {
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const a = nodes[i];
+        const b = nodes[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let d2 = dx * dx + dy * dy;
+        if (d2 < 1) { dx = 0.1; dy = 0.1; d2 = 1; }
+        const d = Math.sqrt(d2);
+        const force = Math.min(6, 8200 / d2);
+        const fx = (dx / d) * force;
+        const fy = (dy / d) * force;
+        a.vx -= fx; a.vy -= fy;
+        b.vx += fx; b.vy += fy;
+      }
+    }
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    for (const edge of state.edges) {
+      const a = byId.get(edge.source);
+      const b = byId.get(edge.target);
+      if (!a || !b) continue;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      const force = (d - 230) * 0.012;
+      const fx = (dx / d) * force;
+      const fy = (dy / d) * force;
+      a.vx += fx; a.vy += fy;
+      b.vx -= fx; b.vy -= fy;
+    }
+    for (const node of nodes) {
+      node.vx -= node.x * 0.0018;
+      node.vy -= node.y * 0.0018;
+      node.vx *= 0.86;
+      node.vy *= 0.86;
+      const speed = Math.hypot(node.vx, node.vy);
+      if (speed > 5) {
+        node.vx = (node.vx / speed) * 5;
+        node.vy = (node.vy / speed) * 5;
+      }
+      if (!state.drag || state.drag.node !== node) {
+        node.x += node.vx;
+        node.y += node.vy;
+      }
+    }
+  }
+
+  //: 预热帧数（60fps 下约 3.3 秒），稳定后停止模拟
+  const WARMUP_FRAMES = 200;
+
+  function loop() {
+    if (state.viewMode === 'graph') {
+      if (state.nodes.length && state.simActive) {
+        simulate();
+        state.simFrames += 1;
+        if (state.simFrames >= WARMUP_FRAMES) {
+          state.simActive = false;
+          fitView();
+        }
+      }
+      draw();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  function bindEvents() {
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('pointerleave', () => {
+      if (!state.drag && !state.pan && state.hover) {
+        state.hover = null;
+        canvas.style.cursor = 'grab';
+        draw();
+      }
+    });
+    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+    canvas.addEventListener('dblclick', (event) => {
+      const node = hitNode(event.clientX, event.clientY, pointerPad(event));
+      if (!node) return;
+      state.transform.x = canvas.clientWidth / 2 - node.x * state.transform.k;
+      state.transform.y = canvas.clientHeight / 2 - node.y * state.transform.k;
+      draw();
+    });
+
+    viewButtons.forEach((button) => {
+      button.addEventListener('click', () => setView(button.dataset.view));
+    });
+    listTable.addEventListener('click', (event) => {
+      const row = event.target.closest('[data-node-id]');
+      if (row) selectNode(row.dataset.nodeId);
+    });
+    networkTrigger.addEventListener('click', () => {
+      if (networkMenu.hidden) openNetworkMenu();
+      else closeNetworkMenu(true);
+    });
+    networkTrigger.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        openNetworkMenu();
+      } else if (event.key === 'Escape') {
+        closeNetworkMenu();
+      }
+    });
+    networkMenu.addEventListener('click', (event) => {
+      const option = event.target.closest('[data-network]');
+      if (!option) return;
+      selectNetwork(option.dataset.network);
+      closeNetworkMenu(true);
+    });
+    networkMenu.addEventListener('keydown', (event) => {
+      const options = Array.from(networkMenu.querySelectorAll('[data-network]'));
+      if (!options.length) return;
+      const index = options.indexOf(document.activeElement);
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const next = event.key === 'ArrowDown'
+          ? (index + 1) % options.length
+          : (index - 1 + options.length) % options.length;
+        options[next].focus();
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        const target = document.activeElement.closest('[data-network]');
+        if (target) {
+          selectNetwork(target.dataset.network);
+          closeNetworkMenu(true);
+        }
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeNetworkMenu(true);
+      } else if (event.key === 'Tab') {
+        closeNetworkMenu();
+      }
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (!networkPicker.contains(event.target)) closeNetworkMenu();
+    });
+    $('#refreshBtn').addEventListener('click', loadGraph);
+    $('#fitBtn').addEventListener('click', fitView);
+    $('#closeDetails').addEventListener('click', closeDetails);
+    search.addEventListener('input', () => {
+      state.query = search.value.trim().toLowerCase();
+      if (state.viewMode === 'list') renderList();
+      else draw();
+    });
+    search.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      const matches = state.nodes.filter(isMatch);
+      if (matches.length === 1) selectNode(matches[0].id);
+    });
+    window.addEventListener('hashchange', () => handleHash());
+    window.addEventListener('resize', () => {
+      resizeCanvas();
+      fitView();
+    });
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(() => {
+        resizeCanvas();
+        if (state.initialized) fitView();
+      }).observe(canvas.parentElement);
+    }
+  }
+
+  async function boot() {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get('network');
+    if (fromQuery) state.network = fromQuery;
+
+    let savedView = null;
+    try { savedView = localStorage.getItem('msp-view'); } catch { /* 隐私模式忽略 */ }
+    state.viewMode = (params.get('view') || savedView) === 'list' ? 'list' : 'graph';
+    applyViewMode();
+
+    // 触摸设备：放大命中半径、标签字号，并切到触摸提示文案
+    const coarseQuery = window.matchMedia('(pointer: coarse)');
+    const applyCoarse = (matches) => {
+      state.coarse = matches;
+      document.body.classList.toggle('touch', matches);
+    };
+    applyCoarse(coarseQuery.matches);
+    if (coarseQuery.addEventListener) {
+      coarseQuery.addEventListener('change', (event) => {
+        applyCoarse(event.matches);
+        draw();
+      });
+    }
+
+    resizeCanvas();
+    bindEvents();
+    await loadGraph();
+    handleHash();
+    setInterval(() => {
+      if (!document.hidden) loadGraph();
+    }, 5000);
+    requestAnimationFrame(loop);
+  }
+
+  // 仅用于自动化验证（?debug=1），生产页面不暴露
+  if (new URLSearchParams(window.location.search).get('debug') === '1') {
+    window.__msp = { state, hitNode, screenPoint, selectNode, selectNetwork, visibleNodes, activePointers };
+  }
+
+  boot();
+})();

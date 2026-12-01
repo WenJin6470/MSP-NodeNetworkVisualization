@@ -1,0 +1,15 @@
+{
+  "site": "school-a",
+  "device": "local",
+  "listen": "127.0.0.1:8091",
+  "hub_url": "http://127.0.0.1:8090",
+  "interval": 5,
+  "sources": [
+    {"name": "网络 A", "type": "dir", "path": "../test-nodes/.nodes-a"},
+    {"name": "网络 B", "type": "dir", "path": "../test-nodes/.nodes-b"}
+  ],
+  "probe": {"enabled": true, "timeout": 0.8},
+  "stale_after": 60,
+  "remove_after": 600,
+  "edge_clique_max": 8
+}

@@ -1,0 +1,10 @@
+{
+  "site": "school-a",
+  "listen": "0.0.0.0:8090",
+  "overlay": "../topology.json",
+  "token": {"file": "token.txt"},
+  "accept": {"sites": ["school-a"]},
+  "offline_after": 30,
+  "forget_after": 600,
+  "base_path": ""
+}

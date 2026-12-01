@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MSP 节点网</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">M</div>
+      <div class="brand-text">
+        <h1>MSP 节点网</h1>
+        <p>Model Sensing Protocol · 节点关系视图</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <div class="network" id="networkPicker">
+        <span class="network-label">网络</span>
+        <button class="network-trigger" id="networkTrigger" type="button"
+                aria-haspopup="listbox" aria-controls="networkMenu" aria-expanded="false">
+          <span class="network-value" id="networkValue">全部网络</span>
+          <svg class="network-chevron" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+        </button>
+        <div class="network-menu" id="networkMenu" role="listbox" aria-label="选择要展示的节点网络" hidden></div>
+      </div>
+      <div class="view-switch" role="group" aria-label="视图切换">
+        <button class="view-btn" id="viewGraph" type="button" data-view="graph" aria-pressed="true">图</button>
+        <button class="view-btn" id="viewList" type="button" data-view="list" aria-pressed="false">列表</button>
+      </div>
+      <label class="search">
+        <span class="search-icon">⌕</span>
+        <input id="search" type="search" placeholder="搜索节点、角色、端点" autocomplete="off">
+      </label>
+      <button class="btn ghost" id="fitBtn" type="button">适应视图</button>
+      <button class="btn" id="refreshBtn" type="button">刷新</button>
+    </div>
+  </header>
+
+  <div class="meta-bar">
+    <div class="status-line">
+      <span class="live-dot" id="liveDot"></span>
+      <span id="statusText">正在连接…</span>
+      <span class="sep">·</span>
+      <span id="updatedText">—</span>
+    </div>
+    <div class="channels" id="channels"></div>
+  </div>
+
+  <main class="workspace">
+    <section class="graph-card" id="graphCard">
+      <canvas id="graph" aria-label="MSP 节点关系图"></canvas>
+      <div class="graph-hint">
+        <span class="hint-mouse">点击节点查看详情 · 拖拽移动 · 滚轮缩放</span>
+        <span class="hint-touch">点击节点查看详情 · 单指拖动 · 双指缩放</span>
+      </div>
+      <div class="legend">
+        <span><i class="dot focus"></i>焦点</span>
+        <span><i class="dot online"></i>在线</span>
+        <span><i class="dot offline"></i>离线</span>
+        <span><i class="line connected"></i>已连接</span>
+        <span><i class="line discovered"></i>已发现</span>
+      </div>
+      <div class="graph-note">红色 = 焦点 · 虚线 = 已发现 · 实线 = 已连接</div>
+    </section>
+
+    <section class="list-card" id="listCard" hidden>
+      <div class="list-head">
+        <span id="listSummary">—</span>
+        <span class="list-note">点击一行查看节点详情</span>
+      </div>
+      <div class="list-grid-head" aria-hidden="true">
+        <span></span>
+        <span>节点</span>
+        <span>设备 · 网络</span>
+        <span>endpoint</span>
+        <span>状态</span>
+      </div>
+      <div class="list-body" id="listTable" role="list"></div>
+    </section>
+
+    <aside class="details" id="details" hidden>
+      <div class="details-head">
+        <div>
+          <div class="eyebrow">NODE DETAIL</div>
+          <h2 id="detailName">—</h2>
+        </div>
+        <button class="icon-btn" id="closeDetails" type="button" aria-label="关闭">×</button>
+      </div>
+      <div id="detailBody"></div>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    <span>数据源：发现源声明（目录 / peer 表）+ TCP 探活</span>
+    <span>只读视图 · 不执行写操作</span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

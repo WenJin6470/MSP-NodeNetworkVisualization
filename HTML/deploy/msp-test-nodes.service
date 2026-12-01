@@ -1,0 +1,20 @@
+[Unit]
+Description=MSP local test nodes (alpha/beta/gamma)
+After=network-online.target
+
+[Service]
+Type=simple
+User=raspiserve
+Group=raspiserve
+WorkingDirectory=/opt/msp-test
+Environment=PYTHONPATH=/opt/msp-metrics/lib
+ExecStart=/usr/bin/python3 /opt/msp-test/test_nodes.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+StateDirectory=msp-test
+StateDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target

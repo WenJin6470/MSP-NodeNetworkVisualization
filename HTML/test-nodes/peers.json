@@ -1,0 +1,17 @@
+[
+  {
+    "node_id": "test-alpha",
+    "endpoint": {"transport_type": "tcp", "address": {"host": "127.0.0.1", "port": 7301}},
+    "timestamp": 0
+  },
+  {
+    "node_id": "test-beta",
+    "endpoint": {"transport_type": "tcp", "address": {"host": "127.0.0.1", "port": 7302}},
+    "timestamp": 0
+  },
+  {
+    "node_id": "test-gamma",
+    "endpoint": {"transport_type": "tcp", "address": {"host": "127.0.0.1", "port": 7303}},
+    "timestamp": 0
+  }
+]

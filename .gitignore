@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 运行时数据：测试节点的声明目录不入库
+**/test-nodes/.nodes-a/
+**/test-nodes/.nodes-b/
+**/.nodes/
+
+# 日志与本地文件
+*.log
+logs/
+.DS_Store
+Thumbs.db

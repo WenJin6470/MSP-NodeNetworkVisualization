@@ -1,0 +1,16 @@
+{
+  "site": "school-a",
+  "device": "classroom-03",
+  "listen": "127.0.0.1:8091",
+  "hub_url": "http://10.1.2.10:8090",
+  "token": {"file": "token.txt"},
+  "interval": 10,
+  "sources": [
+    {"name": "本机网络 A", "type": "dir", "path": "D:/MSPGraph/nodes/a"},
+    {"name": "本机网络 B", "type": "dir", "path": "D:/MSPGraph/nodes/b"}
+  ],
+  "probe": {"enabled": true, "timeout": 0.8},
+  "stale_after": 60,
+  "remove_after": 600,
+  "edge_clique_max": 8
+}
