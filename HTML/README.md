@@ -71,9 +71,63 @@ python server.py --role agent --config config/agent.local.json  # 127.0.0.1:8091
 - `device`：设备标识（ASCII `[a-z0-9_-]`），教师机建议部署时写死；
 - `sources`：`dir`（声明目录，有租约）/ `peers`（manual 表，无租约）/ `cmd`（外部命令）；
 - `token`：支持 `{"file": "token.txt"}`，只从文件读，不进仓库；
-- `overlay`：`topology.json`，只覆盖展示字段（`label/role/description/tools/service`），
+- `overlay`：`topology.json`，只覆盖展示字段（`label/role/description/tools/signals/service`），
   **不覆盖 `status/endpoint/channel`**；标了 `"discover": "static"` 的条目会作为静态节点入图；
 - `base_path`：反代到子路径（如 `/msp-graph/`）时使用。
+
+
+### overlay 里的工具与信号（可选，用于详情面板）
+
+`tools` 里的每一项既可以是**字符串**（只显示名字），也可以是**对象**（展开成卡片）：
+
+```jsonc
+{
+  "nodes": [
+    {
+      "node_id": "schedule4",
+      "label": "电子课表",
+      "role": "启动器插件",
+      "description": "完整的电子课表程序……",
+      "tools": [
+        "simple-tool",
+        {
+          "name": "get-lesson-state",
+          "description": "查询当前实时上课状态",
+          "inputs": [],
+          "returns": [
+            { "name": "isInClass", "type": "bool", "description": "是否在上课" }
+          ]
+        }
+      ],
+      "signals": [
+        {
+          "name": "schedule.class.start",
+          "description": "上课事件（非上课 → 上课时发布一次）",
+          "trigger": "每次上课时",
+          "payload": [
+            { "name": "subject", "type": "string", "description": "科目" }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+字段说明：
+
+| 字段 | 说明 |
+|---|---|
+| `tools[].name` | 工具名（等宽显示） |
+| `tools[].description` | 一句话说明 |
+| `tools[].inputs[]` | `{name, type, description, required?}` |
+| `tools[].returns[]` | `{name, type, description}` |
+| `signals[].name` | 信号路径，例如 `schedule.class.start` |
+| `signals[].description` | 信号说明 |
+| `signals[].trigger` | 触发时机，例如「每次上课时」「每天 12:00」 |
+| `signals[].payload[]` | `{name, type, description}` |
+
+老的字符串写法完全兼容，不需要改配置文件。
 
 ## 部署（Windows 一体机 / 服务器）
 

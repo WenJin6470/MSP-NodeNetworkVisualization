@@ -16,7 +16,12 @@ from .sources import Declaration
 #: overlay 允许覆盖的字段（展示用）。
 #: 注意不含 ``channel``：发现出来的节点的通道必须等于数据源名，
 #: 否则“网络下拉框按 channel 过滤”会与发现结果对不上。
-DISPLAY_KEYS = ("label", "role", "description", "tools", "service", "msp_node_id")
+#: tools 可以是字符串（只要名字），也可以是对象：
+#:   {"name", "description", "inputs": [...], "returns": [...]}
+#: signals 用来描述节点会广播哪些信号：
+#:   {"name", "description", "trigger", "payload": [...]}
+DISPLAY_KEYS = ("label", "role", "description", "tools", "signals",
+                "service", "msp_node_id")
 
 
 def iso(ts: float | None) -> str | None:
@@ -216,6 +221,7 @@ def apply_overlay(
             "transport": entry.get("transport") or "tcp",
             "service": entry.get("service") or "",
             "tools": entry.get("tools") or [],
+            "signals": entry.get("signals") or [],
             "status": static_status(entry, probe_timeout),
             "fresh": True,
             "is_self": False,

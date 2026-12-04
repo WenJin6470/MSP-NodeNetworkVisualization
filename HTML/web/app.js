@@ -646,6 +646,59 @@
       const statusClass = data.status === 'online' ? 'online' : 'offline';
       const peers = Array.isArray(data.peers) ? data.peers : [];
       const tools = Array.isArray(data.tools) ? data.tools : [];
+      const signals = Array.isArray(data.signals) ? data.signals : [];
+
+      // 工具：字符串只显示名字，对象则展开参数与返回值
+      const renderField = (field) => {
+        if (!field || typeof field !== 'object') return '';
+        const meta = [field.type || '',
+          field.required === true ? '必填' : (field.required === false ? '可选' : '')]
+          .filter(Boolean).join(' · ');
+        return `
+          <div class="api-field">
+            <code>${escapeHtml(field.name || '')}</code>
+            <span class="api-meta">${escapeHtml(meta)}</span>
+            <span class="api-desc">${escapeHtml(field.description || field.desc || '')}</span>
+          </div>`;
+      };
+      const renderFields = (list, empty) => {
+        const items = Array.isArray(list) ? list : [];
+        return `<div class="api-fields">${
+          items.length ? items.map(renderField).join('') : `<span class="empty">${escapeHtml(empty)}</span>`
+        }</div>`;
+      };
+      const renderTool = (tool) => {
+        if (typeof tool === 'string') {
+          return `<span class="tool">${escapeHtml(tool)}</span>`;
+        }
+        if (!tool || typeof tool !== 'object') return '';
+        const inputs = Array.isArray(tool.inputs) ? tool.inputs : [];
+        const returns = Array.isArray(tool.returns) ? tool.returns : [];
+        return `
+          <div class="api-card">
+            <div class="api-head">
+              <code>${escapeHtml(tool.name || '')}</code>
+              <span class="api-summary">${escapeHtml(tool.description || '')}</span>
+            </div>
+            <div class="api-sub">输入参数</div>${renderFields(inputs, '无参数')}
+            <div class="api-sub">返回值</div>${renderFields(returns, '无返回值')}
+          </div>`;
+      };
+      const renderSignal = (signal) => {
+        if (!signal || typeof signal !== 'object') return '';
+        const payload = Array.isArray(signal.payload) ? signal.payload : [];
+        return `
+          <div class="api-card">
+            <div class="api-head">
+              <code>${escapeHtml(signal.name || '')}</code>
+              <span class="api-summary">${escapeHtml(signal.description || '')}</span>
+            </div>
+            ${signal.trigger ? `<div class="api-trigger">触发时机：${escapeHtml(signal.trigger)}</div>` : ''}
+            <div class="api-sub">载荷字段</div>${renderFields(payload, '无载荷字段')}
+          </div>`;
+      };
+      const simpleTools = tools.filter((tool) => typeof tool === 'string');
+      const richTools = tools.filter((tool) => tool && typeof tool === 'object');
       detailBody.innerHTML = `
         <div class="detail-status">
           <span class="badge ${statusClass}"><span class="badge-dot"></span>${status}</span>
@@ -665,7 +718,12 @@
           <dt>检查时间</dt><dd>${escapeHtml(formatTime(data.checked_at || data.generated_at))}</dd>
         </dl>
         <div class="section-label">能力 / 工具</div>
-        <div class="tool-list">${tools.length ? tools.map((tool) => `<span class="tool">${escapeHtml(tool)}</span>`).join('') : '<span class="empty">未提供</span>'}</div>
+        ${simpleTools.length ? `<div class="tool-list">${simpleTools.map((tool) => `<span class="tool">${escapeHtml(tool)}</span>`).join('')}</div>` : ''}
+        ${richTools.length ? `<div class="api-cards">${richTools.map(renderTool).join('')}</div>` : ''}
+        ${!tools.length ? '<span class="empty">未提供</span>' : ''}
+        ${signals.length ? `
+          <div class="section-label">对外信号</div>
+          <div class="api-cards">${signals.map(renderSignal).join('')}</div>` : ''}
         <div class="section-label">对端 / 通道</div>
         <div class="peer-list">
           ${peers.length ? peers.map((peer) => `

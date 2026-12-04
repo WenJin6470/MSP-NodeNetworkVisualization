@@ -328,6 +328,29 @@ button, input { font-family: inherit; }
   border: 1px solid #dbe8f6;
   border-radius: 5px;
 }
+.api-cards { display: flex; flex-direction: column; gap: 8px; }
+.api-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 11px;
+  background: #fbfdff;
+}
+.api-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.api-head code { font-family: var(--mono); font-size: 11px; color: var(--blue-dark); }
+.api-summary { color: #53677d; font-size: 11px; line-height: 1.5; }
+.api-sub {
+  margin: 8px 0 4px;
+  color: var(--muted);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.api-trigger { margin-top: 6px; color: #53677d; font-size: 11px; }
+.api-fields { display: flex; flex-direction: column; gap: 3px; }
+.api-field { display: flex; align-items: baseline; gap: 6px; font-size: 11px; flex-wrap: wrap; }
+.api-field code { font-family: var(--mono); font-size: 10.5px; color: var(--ink); }
+.api-meta { color: var(--muted); font-size: 9.5px; }
+.api-desc { color: #66798c; font-size: 10.5px; }
 .peer-list { display: flex; flex-direction: column; gap: 6px; }
 .peer {
   display: flex;
