@@ -5,8 +5,7 @@ __pycache__/
 venv/
 
 # 运行时数据：测试节点的声明目录不入库
-**/test-nodes/.nodes-a/
-**/test-nodes/.nodes-b/
+**/test-nodes/.nodes-*/
 **/.nodes/
 
 # 日志与本地文件
@@ -14,3 +13,9 @@ venv/
 logs/
 .DS_Store
 Thumbs.db
+
+# IDE 本地配置
+.vscode/
+
+# PyQt 容器自检产物
+PyQt/artifacts/

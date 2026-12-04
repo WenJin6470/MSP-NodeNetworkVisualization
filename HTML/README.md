@@ -6,9 +6,12 @@
 
 | 角色 | 用途 | 监听 | 说明 |
 |---|---|---|---|
-| `legacy` | 旧的静态拓扑（Pi 上现有部署） | 8090 | 读 `topology.json` + systemd/TCP 探活 |
+| `legacy` | 静态拓扑 / 兼容旧部署 | 8090 | 读 `topology.json` + TCP 探活 |
 | `agent` | 教室一体机 / 教师机 | 127.0.0.1:8091 | 扫本机发现源，本地页 + 定时上报 hub |
 | `hub` | 学校服务器 | 8090 | 接收上报，按 TTL 合并成全局视图 |
+
+当前 `topology.json` 演示的是一张 **3 节点、单个“测试网络”** 的图，原来的
+树莓派 / 阿里云节点已删除。
 
 网络方向只有“设备 → 服务器”一个方向，设备不需要任何入站端口。设计细节见
 [docs/MSP-跨机节点网络发现方案.md](docs/MSP-跨机节点网络发现方案.md)。
@@ -29,22 +32,22 @@ msp-graph/
 │   ├── hub.py               # 服务器角色
 │   └── httpd.py             # HTTP 路由（token、base_path）
 ├── config/
-│   ├── agent.local.json     # 本机演示用（两个测试网络）
+│   ├── agent.local.json     # 本机演示：3 节点单网络
 │   ├── hub.local.json
 │   ├── agent.example.json   # 部署模板（D 盘路径 + token 文件）
 │   └── hub.example.json
 ├── web/                     # 前端（Canvas 力导向图 + 网络下拉框）
-├── test-nodes/              # 本机 MSP 测试节点（3 + 4，两个独立网络）
+├── test-nodes/              # 3 节点 TCP 测试网络启动器
 ├── deploy/                  # systemd 单元（legacy / 测试节点）
-├── tests/test_core.py       # 单元 + HTTP 集成测试
+├── tests/                   # 单元 + HTTP 集成测试
 └── docs/
 ```
 
 ## 运行
 
 ```bash
-# 旧模式（Pi 上现有 systemd 单元用的就是这个）
-python3 server.py --host 0.0.0.0 --port 8090
+# 静态拓扑模式（3 个测试节点，不需要启动测试节点也能看到图）
+python3 server.py --host 127.0.0.1 --port 8090
 
 # 服务器（hub）
 python server.py --role hub --config config/hub.local.json
@@ -55,15 +58,22 @@ python server.py --role agent --config config/agent.local.json
 
 `--role` 省略且给了 `--config` 时，按配置内容自动判断：有 `sources` 就是 agent，否则 hub。
 
-本机演示：
+3 节点本机演示（一个发现网络）：
 
 ```bash
-python test-nodes/local_nodes.py                    # 两个测试网络（7301-7307）
-python server.py --role hub   --config config/hub.local.json    # 127.0.0.1:8090
+# 终端 1：启动 3 个轻量 TCP 测试节点，并持续刷新 .nodes-3 声明
+python test-nodes/local_nodes_3.py
+
+# 终端 2：agent 扫描同一个目录，所有节点都属于“测试网络”
 python server.py --role agent --config config/agent.local.json  # 127.0.0.1:8091
 ```
 
-浏览器打开 `http://127.0.0.1:8090/` 看全局，`http://127.0.0.1:8091/` 看本机。
+浏览器打开 `http://127.0.0.1:8091/` 看 3 节点本机页。
+`agent.local.json` 默认不配 `hub_url`；要测试 hub，在配置里加
+`"hub_url": "http://127.0.0.1:8090"`，再启动 hub 即可。
+
+旧的 `test-nodes/local_nodes.py` 是依赖 msp-py 的真实 MSP 三节点示例，仍然保留；
+`local_nodes_3.py` 则是不依赖第三方包、纯 TCP 的三节点演示。
 
 ## 配置要点
 
@@ -156,7 +166,7 @@ agent 每 `interval` 秒向 `POST {hub_url}/api/report` 发一次全量快照：
   "site": "school-a",
   "device": "classroom-03",
   "agent_version": "0.4.0",
-  "nodes": [{"node_id": "...", "source": "...", "endpoint": "127.0.0.1:7301",
+  "nodes": [{"node_id": "...", "source": "...", "endpoint": "127.0.0.1:7401",
              "transport": "tcp", "status": "online", "fresh": true}],
   "edges": [{"source": "...", "target": "...", "kind": "connected"}]
 }

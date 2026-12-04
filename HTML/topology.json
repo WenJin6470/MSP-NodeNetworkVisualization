@@ -1,347 +1,85 @@
 {
-  "focus": "pi",
+  "focus": "test-001",
   "nodes": [
     {
-      "id": "pi",
-      "label": "pi",
-      "role": "主节点 · 树莓派",
-      "msp_node_id": "pi",
-      "channel": "主通道",
-      "endpoint": "100.64.0.1:7100",
+      "id": "test-001",
+      "label": "test-001",
+      "node_id": "test-001",
+      "msp_node_id": "test-001",
+      "role": "TCP 测试节点 001",
+      "channel": "测试网络",
+      "endpoint": "127.0.0.1:7401",
       "transport": "tcp",
-      "service": "msp-pi",
+      "service": "local_nodes_3.py",
       "check": {
-        "type": "service",
-        "name": "msp-pi"
+        "type": "tcp",
+        "host": "127.0.0.1",
+        "port": 7401
       },
-      "tools": [
-        "system_info",
-        "service_status",
-        "recent_errors"
-      ],
-      "description": "主 MSP 节点，暴露只读系统工具；同时作为展示工具的数据采集点。",
+      "tools": [],
+      "description": "3 节点测试网络中的轻量 TCP 监听节点，只用于可视化布局/联调，不做 MSP 握手。",
       "discover": "static"
     },
     {
-      "id": "cloud",
-      "label": "cloud",
-      "role": "主节点 · 阿里云",
-      "msp_node_id": "cloud",
-      "channel": "主通道",
-      "endpoint": "100.64.0.2:7100",
+      "id": "test-002",
+      "label": "test-002",
+      "node_id": "test-002",
+      "msp_node_id": "test-002",
+      "role": "TCP 测试节点 002",
+      "channel": "测试网络",
+      "endpoint": "127.0.0.1:7402",
       "transport": "tcp",
-      "service": "msp-cloud",
+      "service": "local_nodes_3.py",
       "check": {
         "type": "tcp",
-        "host": "100.64.0.2",
-        "port": 7100
+        "host": "127.0.0.1",
+        "port": 7402
       },
-      "tools": [
-        "report_system_info",
-        "dsh_task",
-        "store_query"
-      ],
-      "description": "阿里云主 MSP 节点，提供系统信息接收、DSH 任务和指标查询。",
+      "tools": [],
+      "description": "3 节点测试网络中的轻量 TCP 监听节点，只用于可视化布局/联调，不做 MSP 握手。",
       "discover": "static"
     },
     {
-      "id": "pi-docs",
-      "label": "pi-docs",
-      "role": "文档同步 · 树莓派",
-      "msp_node_id": "pi-docs",
-      "channel": "文档同步",
-      "endpoint": "127.0.0.1:47801",
+      "id": "test-003",
+      "label": "test-003",
+      "node_id": "test-003",
+      "msp_node_id": "test-003",
+      "role": "TCP 测试节点 003",
+      "channel": "测试网络",
+      "endpoint": "127.0.0.1:7403",
       "transport": "tcp",
-      "service": "msp-docsync",
+      "service": "local_nodes_3.py",
       "check": {
-        "type": "service",
-        "name": "msp-docsync"
+        "type": "tcp",
+        "host": "127.0.0.1",
+        "port": 7403
       },
-      "tools": [
-        "doc.put",
-        "doc.del"
-      ],
-      "description": "把服务器文档变更同步到阿里云；只在 tailnet 内通信。",
+      "tools": [],
+      "description": "3 节点测试网络中的轻量 TCP 监听节点，只用于可视化布局/联调，不做 MSP 握手。",
       "discover": "static"
-    },
-    {
-      "id": "cloud-docs",
-      "label": "cloud-docs",
-      "role": "文档同步 · 阿里云",
-      "msp_node_id": "cloud-docs",
-      "channel": "文档同步",
-      "endpoint": "100.64.0.2:47801",
-      "transport": "tcp",
-      "service": "msp-docsync",
-      "check": {
-        "type": "tcp",
-        "host": "100.64.0.2",
-        "port": 47801
-      },
-      "tools": [
-        "doc.put",
-        "doc.del"
-      ],
-      "description": "阿里云文档同步节点，接收并回写文档。",
-      "discover": "static"
-    },
-    {
-      "id": "pi-metrics",
-      "label": "pi-metrics",
-      "role": "指标发布 · 树莓派",
-      "msp_node_id": "pi（指标通道默认）",
-      "channel": "指标",
-      "endpoint": "127.0.0.1:43663",
-      "transport": "tcp",
-      "service": "msp-metrics-publisher",
-      "check": {
-        "type": "service",
-        "name": "msp-metrics-publisher"
-      },
-      "tools": [
-        "metric.usage"
-      ],
-      "description": "每 60 秒发布累计开机/流量；实际 node_id 默认也是 pi。",
-      "discover": "static"
-    },
-    {
-      "id": "cloud-metrics",
-      "label": "cloud-metrics",
-      "role": "指标订阅 · 阿里云",
-      "msp_node_id": "cloud（指标通道默认）",
-      "channel": "指标",
-      "endpoint": "100.64.0.2:47800",
-      "transport": "tcp",
-      "service": "msp-metrics-subscriber",
-      "check": {
-        "type": "tcp",
-        "host": "100.64.0.2",
-        "port": 47800
-      },
-      "tools": [
-        "metric.**"
-      ],
-      "description": "订阅 metric.usage，落盘 latest.json / metrics.jsonl。",
-      "discover": "static"
-    },
-    {
-      "id": "test-alpha",
-      "label": "test-alpha",
-      "role": "测试节点 A",
-      "msp_node_id": "test-alpha",
-      "channel": "测试网络 A",
-      "endpoint": "127.0.0.1:7301",
-      "transport": "tcp",
-      "service": "local_nodes.py",
-      "check": {
-        "type": "tcp",
-        "host": "127.0.0.1",
-        "port": 7301
-      },
-      "tools": [
-        "echo"
-      ],
-      "description": "网络 A（3 节点）：与 test-beta / test-gamma 共享 test-nodes/.nodes-a，与网络 B 不共享发现源。"
-    },
-    {
-      "id": "test-beta",
-      "label": "test-beta",
-      "role": "测试节点 B",
-      "msp_node_id": "test-beta",
-      "channel": "测试网络 A",
-      "endpoint": "127.0.0.1:7302",
-      "transport": "tcp",
-      "service": "local_nodes.py",
-      "check": {
-        "type": "tcp",
-        "host": "127.0.0.1",
-        "port": 7302
-      },
-      "tools": [
-        "echo"
-      ],
-      "description": "网络 A（3 节点）：与 test-alpha / test-gamma 共享 test-nodes/.nodes-a，与网络 B 不共享发现源。"
-    },
-    {
-      "id": "test-gamma",
-      "label": "test-gamma",
-      "role": "测试节点 C",
-      "msp_node_id": "test-gamma",
-      "channel": "测试网络 A",
-      "endpoint": "127.0.0.1:7303",
-      "transport": "tcp",
-      "service": "local_nodes.py",
-      "check": {
-        "type": "tcp",
-        "host": "127.0.0.1",
-        "port": 7303
-      },
-      "tools": [
-        "echo"
-      ],
-      "description": "网络 A（3 节点）：与 test-alpha / test-beta 共享 test-nodes/.nodes-a，与网络 B 不共享发现源。"
-    },
-    {
-      "id": "test-delta",
-      "label": "test-delta",
-      "role": "测试节点 D",
-      "msp_node_id": "test-delta",
-      "channel": "测试网络 B",
-      "endpoint": "127.0.0.1:7304",
-      "transport": "tcp",
-      "service": "local_nodes.py",
-      "check": {
-        "type": "tcp",
-        "host": "127.0.0.1",
-        "port": 7304
-      },
-      "tools": [
-        "echo"
-      ],
-      "description": "网络 B（4 节点）：与 test-epsilon / test-zeta / test-eta 共享 test-nodes/.nodes-b，与网络 A 不共享发现源。"
-    },
-    {
-      "id": "test-epsilon",
-      "label": "test-epsilon",
-      "role": "测试节点 E",
-      "msp_node_id": "test-epsilon",
-      "channel": "测试网络 B",
-      "endpoint": "127.0.0.1:7305",
-      "transport": "tcp",
-      "service": "local_nodes.py",
-      "check": {
-        "type": "tcp",
-        "host": "127.0.0.1",
-        "port": 7305
-      },
-      "tools": [
-        "echo"
-      ],
-      "description": "网络 B（4 节点）：与 test-delta / test-zeta / test-eta 共享 test-nodes/.nodes-b，与网络 A 不共享发现源。"
-    },
-    {
-      "id": "test-zeta",
-      "label": "test-zeta",
-      "role": "测试节点 F",
-      "msp_node_id": "test-zeta",
-      "channel": "测试网络 B",
-      "endpoint": "127.0.0.1:7306",
-      "transport": "tcp",
-      "service": "local_nodes.py",
-      "check": {
-        "type": "tcp",
-        "host": "127.0.0.1",
-        "port": 7306
-      },
-      "tools": [
-        "echo"
-      ],
-      "description": "网络 B（4 节点）：与 test-delta / test-epsilon / test-eta 共享 test-nodes/.nodes-b，与网络 A 不共享发现源。"
-    },
-    {
-      "id": "test-eta",
-      "label": "test-eta",
-      "role": "测试节点 G",
-      "msp_node_id": "test-eta",
-      "channel": "测试网络 B",
-      "endpoint": "127.0.0.1:7307",
-      "transport": "tcp",
-      "service": "local_nodes.py",
-      "check": {
-        "type": "tcp",
-        "host": "127.0.0.1",
-        "port": 7307
-      },
-      "tools": [
-        "echo"
-      ],
-      "description": "网络 B（4 节点）：与 test-delta / test-epsilon / test-zeta 共享 test-nodes/.nodes-b，与网络 A 不共享发现源。"
     }
   ],
   "edges": [
     {
-      "id": "pi-cloud",
-      "source": "pi",
-      "target": "cloud",
-      "label": "主通道 · 7100",
-      "channel": "主通道"
+      "id": "test-001-test-002",
+      "source": "test-001",
+      "target": "test-002",
+      "label": "001→002",
+      "channel": "测试网络"
     },
     {
-      "id": "pi-docs-cloud-docs",
-      "source": "pi-docs",
-      "target": "cloud-docs",
-      "label": "文档同步 · 47801",
-      "channel": "文档同步"
+      "id": "test-002-test-003",
+      "source": "test-002",
+      "target": "test-003",
+      "label": "002→003",
+      "channel": "测试网络"
     },
     {
-      "id": "pi-metrics-cloud-metrics",
-      "source": "pi-metrics",
-      "target": "cloud-metrics",
-      "label": "指标 · 47800",
-      "channel": "指标"
-    },
-    {
-      "id": "test-alpha-test-beta",
-      "source": "test-alpha",
-      "target": "test-beta",
-      "label": "A: alpha-beta",
-      "channel": "测试网络 A"
-    },
-    {
-      "id": "test-beta-test-gamma",
-      "source": "test-beta",
-      "target": "test-gamma",
-      "label": "A: beta-gamma",
-      "channel": "测试网络 A"
-    },
-    {
-      "id": "test-gamma-test-alpha",
-      "source": "test-gamma",
-      "target": "test-alpha",
-      "label": "A: gamma-alpha",
-      "channel": "测试网络 A"
-    },
-    {
-      "id": "test-delta-test-epsilon",
-      "source": "test-delta",
-      "target": "test-epsilon",
-      "label": "B: delta-epsilon",
-      "channel": "测试网络 B"
-    },
-    {
-      "id": "test-delta-test-zeta",
-      "source": "test-delta",
-      "target": "test-zeta",
-      "label": "B: delta-zeta",
-      "channel": "测试网络 B"
-    },
-    {
-      "id": "test-delta-test-eta",
-      "source": "test-delta",
-      "target": "test-eta",
-      "label": "B: delta-eta",
-      "channel": "测试网络 B"
-    },
-    {
-      "id": "test-epsilon-test-zeta",
-      "source": "test-epsilon",
-      "target": "test-zeta",
-      "label": "B: epsilon-zeta",
-      "channel": "测试网络 B"
-    },
-    {
-      "id": "test-epsilon-test-eta",
-      "source": "test-epsilon",
-      "target": "test-eta",
-      "label": "B: epsilon-eta",
-      "channel": "测试网络 B"
-    },
-    {
-      "id": "test-zeta-test-eta",
-      "source": "test-zeta",
-      "target": "test-eta",
-      "label": "B: zeta-eta",
-      "channel": "测试网络 B"
+      "id": "test-003-test-001",
+      "source": "test-003",
+      "target": "test-001",
+      "label": "003→001",
+      "channel": "测试网络"
     }
   ]
 }

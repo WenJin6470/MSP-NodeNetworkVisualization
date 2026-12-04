@@ -3,10 +3,13 @@
 
 在一个进程里启动若干个**真实** MSPNode，供 msp-graph 的“测试网络”使用：
 
-- 固定端口：默认 7301 / 7302 / 7303，与 topology.json 里 test-alpha/beta/gamma 对齐；
+- 固定端口：默认 7301 / 7302 / 7303；
 - 共享目录发现：test-nodes/.nodes，零配置互相发现；
 - 每个节点一个 echo 工具，用于验证“发现 → 握手 → tool_call → tool_result”；
 - 只监听 127.0.0.1，不对外暴露。
+
+这是依赖 msp-py 的真实 MSP 示例。3 节点轻量演示请用
+``test-nodes/local_nodes_3.py``（纯 TCP、无第三方依赖）。
 
 单独开一个进程内的三个节点（而不是三个进程），是为了让“两个节点互相调用”
 这件事在一个终端里就能验证完；MSP 本身不在乎 node 在哪个进程里。
@@ -21,7 +24,7 @@ transport.listen({})，端口只能由系统动态分配，没有配置入口（
 用法::
 
     python test-nodes/local_nodes.py                 # alpha/beta/gamma, 7301-7303
-    python test-nodes/local_nodes.py --ports 7401,7402,7403
+    python test-nodes/local_nodes.py --ports 7601,7602,7603
     python test-nodes/local_nodes.py --ids n1,n2     # 任意 [a-z0-9_-]+ 的 id
 """
 from __future__ import annotations

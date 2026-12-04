@@ -1,5 +1,9 @@
 * text=auto eol=lf
 
+# Windows 批处理必须用 CRLF，cmd.exe 对 LF-only 的解析会吞字符
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
 *.png binary
 *.jpg binary
 *.jpeg binary

@@ -2,14 +2,13 @@
   "site": "school-a",
   "device": "local",
   "listen": "127.0.0.1:8091",
-  "hub_url": "http://127.0.0.1:8090",
-  "interval": 5,
+  "interval": 10,
   "sources": [
-    {"name": "网络 A", "type": "dir", "path": "../test-nodes/.nodes-a"},
-    {"name": "网络 B", "type": "dir", "path": "../test-nodes/.nodes-b"}
+    {"name": "测试网络", "type": "dir", "path": "../test-nodes/.nodes-3"}
   ],
+  "overlay": "../topology.json",
   "probe": {"enabled": true, "timeout": 0.8},
-  "stale_after": 60,
-  "remove_after": 600,
+  "stale_after": 30,
+  "remove_after": 120,
   "edge_clique_max": 8
 }
