@@ -56,7 +56,7 @@ PyQt/
 
 要求 Python 3.10+（当前在 Python 3.14.6 / PyQt6 6.12.1 / Qt 6.12.0 上验证）。
 
-本目录本地已创建 `.venv/`（已 gitignore，不会上传）。换机器或删掉后重建：
+`.venv/` 不入库。首次使用运行 `setup-venv.bat`，或手动创建：
 
 ```powershell
 cd PyQt
@@ -64,7 +64,7 @@ python -m venv --prompt MSP-Graph-Qt .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-也可以直接双击 **`setup-venv.bat`**。
+`run.bat` / `run.ps1` 会自动优先使用 `.venv`。
 
 `PyQt6-WebEngine` 会带一个约 130 MB 的 Qt WebEngine 运行时，第一次安装稍慢；
 `.venv` 完整大小约 570 MB。

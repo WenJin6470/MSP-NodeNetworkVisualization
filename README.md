@@ -55,8 +55,7 @@ python -m venv --prompt MSP-Graph-Qt .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-本目录已带一个本地 `.venv/`（已 gitignore），`run.bat` 会自动优先使用它；
-换机器时运行 `setup-venv.bat` 即可重建。
+`.venv/` 不入库；首次使用运行 `setup-venv.bat` 创建，`run.bat` 会自动优先使用它。
 
 - 进程内启动 HTML 自带后端（`legacy` / `agent` / `hub`），默认只绑 `127.0.0.1`；
 - 默认静态拓扑为 3 个测试节点；启动 `HTML/test-nodes/local_nodes_3.py` 后可在线；
