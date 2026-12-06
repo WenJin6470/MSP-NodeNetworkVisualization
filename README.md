@@ -41,6 +41,10 @@ python server.py --host 127.0.0.1 --port 8090
 
 浏览器打开 <http://127.0.0.1:8091/>（本机 3 节点）或 <http://127.0.0.1:8090/>（全局 / 静态）。
 
+1000 节点演示（MSP 节点注册目录约定）：`python test-nodes/msp_nodes.py` 起 1000 个测试节点，
+声明写到 `HTML/.msp/nodes/`；再用 `python server.py --role agent --config config/agent.msp.json`
+起 agent，打开 <http://127.0.0.1:8091/>。Windows 下也可以直接 `start-html.bat msp`（默认网格 + 力学关）。
+
 详细说明见 [HTML/README.md](HTML/README.md)；
 跨机节点网络发现的设计文档在 [HTML/docs/MSP-跨机节点网络发现方案.md](HTML/docs/MSP-跨机节点网络发现方案.md)。
 

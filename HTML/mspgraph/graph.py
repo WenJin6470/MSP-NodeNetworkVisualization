@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .probe import probe_endpoint
@@ -32,6 +34,14 @@ def iso(ts: float | None) -> str | None:
 
 def make_node_id(site: str, device: str, node_id: str) -> str:
     return f"{site}:{device}:{node_id}"
+
+
+def natural_key(value: str) -> tuple:
+    """node_id 的自然排序键：test-2 排在 test-10 前面，test-1000 排最后。"""
+    return tuple(
+        (1, int(part)) if part.isdigit() else (0, part)
+        for part in re.split(r"(\d+)", str(value))
+    )
 
 
 def load_overlay(path: str | None) -> dict:
@@ -88,6 +98,15 @@ def build_local_graph(
     nodes: list[dict] = []
     seen: dict[str, dict] = {}
 
+    # 节点多时并发探活：1000 个端点串行会拖到秒级，图接口要等太久。
+    probe_cache: dict[str, bool | None] = {}
+    if probe_enabled and declarations:
+        endpoints = sorted({decl.endpoint for decl in declarations})
+        workers = min(32, len(endpoints))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = pool.map(lambda endpoint: probe_endpoint(endpoint, probe_timeout), endpoints)
+        probe_cache = dict(zip(endpoints, results))
+
     for decl in declarations:
         key = make_node_id(site, device, decl.node_id)
         if key in seen:
@@ -95,7 +114,7 @@ def build_local_graph(
             continue
         status = "unknown"
         if probe_enabled:
-            probed = probe_endpoint(decl.endpoint, probe_timeout)
+            probed = probe_cache.get(decl.endpoint)
             status = "online" if probed else ("offline" if probed is False else "unknown")
         node = {
             "id": key,
@@ -116,7 +135,7 @@ def build_local_graph(
         nodes.append(node)
         seen[key] = node
 
-    nodes.sort(key=lambda n: (n["source"], n["node_id"]))
+    nodes.sort(key=lambda n: (n["source"], natural_key(n["node_id"])))
     edges = auto_edges(nodes, edge_clique_max)
     return apply_overlay(
         {

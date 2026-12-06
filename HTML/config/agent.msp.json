@@ -1,0 +1,14 @@
+{
+  "site": "school-a",
+  "device": "local",
+  "listen": "127.0.0.1:8091",
+  "interval": 10,
+  "sources": [
+    {"name": "测试网络", "type": "dir", "path": "../.msp/nodes"}
+  ],
+  "overlay": "../topology.json",
+  "probe": {"enabled": true, "timeout": 0.8},
+  "stale_after": 30,
+  "remove_after": 120,
+  "edge_clique_max": 8
+}

@@ -33,11 +33,12 @@ msp-graph/
 │   └── httpd.py             # HTTP 路由（token、base_path）
 ├── config/
 │   ├── agent.local.json     # 本机演示：3 节点单网络
+│   ├── agent.msp.json       # 1000 节点演示：扫 .msp/nodes
 │   ├── hub.local.json
 │   ├── agent.example.json   # 部署模板（D 盘路径 + token 文件）
 │   └── hub.example.json
 ├── web/                     # 前端（Canvas 力导向图 + 网络下拉框）
-├── test-nodes/              # 3 节点 TCP 测试网络启动器
+├── test-nodes/              # 3 / 1000 节点 TCP 测试网络启动器
 ├── deploy/                  # systemd 单元（legacy / 测试节点）
 ├── tests/                   # 单元 + HTTP 集成测试
 └── docs/
@@ -74,6 +75,44 @@ python server.py --role agent --config config/agent.local.json  # 127.0.0.1:8091
 
 旧的 `test-nodes/local_nodes.py` 是依赖 msp-py 的真实 MSP 三节点示例，仍然保留；
 `local_nodes_3.py` 则是不依赖第三方包、纯 TCP 的三节点演示。
+
+### 1000 节点 + MSP 节点注册目录（.msp）
+
+本目录也按 MSP 的约定使用 `HTML/.msp/nodes/`：一个节点一个 `<node_id>.json`
+（`node_id` + `endpoint` + `timestamp`），节点定时续租时间戳。`config/agent.msp.json`
+直接扫这个目录：
+
+```bash
+# 终端 1：1000 个轻量 TCP 测试节点，监听 10001 起，声明写到 HTML/.msp/nodes/
+python test-nodes/msp_nodes.py
+
+# 终端 2：agent 扫 .msp/nodes
+python server.py --role agent --config config/agent.msp.json   # 127.0.0.1:8091
+```
+
+浏览器打开 <http://127.0.0.1:8091/> 看 1000 节点；`--count 100` 可以只起 100 个。
+
+- `.msp/` 是运行时目录，已加入 `.gitignore`（`HTML/.msp/`），不入库；
+- 端口被占用会自动顺延到下一个空闲端口，日志里会列出跳过的端口；
+- `--count` / `--base-port` / `--refresh` 可调；
+- 1000 个节点用非阻塞 accept 轮询（Windows 的 select 最多 512 个 socket）；
+- 只监听、不做 MSP 握手；`online` 只代表 TCP 可达。
+
+### Windows 一键启动
+
+```bat
+start-html.bat          :: 起 3 个测试节点 + agent，自动打开 http://127.0.0.1:8091/
+start-html.bat msp      :: 起 1000 个测试节点 + agent（.msp 声明），8091
+start-html.bat legacy   :: 只起静态拓扑服务，自动打开 http://127.0.0.1:8090/
+```
+
+- 脚本自动找 `python`，找不到再用 `py -3`；缺 Python 时会提示并暂停；
+- 端口已在监听时只打开页面，不会重复起进程；
+- 默认模式会开两个窗口：「MSP 节点网 8091」是服务，关掉即停；「MSP 3 测试节点」是最小化的测试节点；
+- `msp` 模式对应两个窗口：「MSP 节点网 8091 - 1000 节点」和「MSP 1000 测试节点」，
+  打开的是 `?connect=grid&physics=0`（1000 节点力导向太慢，默认网格 + 力学关）；
+- 静态模式不需要测试节点，节点可能显示离线。
+
 
 ## 配置要点
 
@@ -205,6 +244,29 @@ hub 按 `(site, device)` 保存最新快照：30 s 未上报 → 该设备节点
 
 实现上把力导向从“永不停止/固定帧数硬停”改成“固定迭代预算 + 提前静稳退出 + 停稳归零速度”：
 向心力随迭代衰减，避免整张图被缓慢拖向原点导致“看起来一直在动、又像失效”。
+
+## 连法（节点之间怎么连）
+
+顶栏「连法」下拉框控制节点之间的连线，**只影响当前页面的显示，不写回 `topology.json`**：
+
+| 选项 | 说明 | 100 节点时的边数 |
+|---|---|---|
+| 声明边（默认） | 用服务端下发的边（overlay 声明 + 自动边） | 图里有几条就是几条 |
+| 网格 | 每 `ceil(√n)` 个节点一行，连右邻/下邻 | 180 |
+| 环形 | 同网络节点首尾相接成环 | 100 |
+| 链式 | 一条首尾不相连的链 | 99 |
+| 星型 | 同网络第一个节点连其余全部节点 | 99 |
+| 全连接 | 两两互连，仅用于压力测试 | 4950 |
+
+- 非「声明边」模式按 `channel`（网络）分组，组内按 `node_id` 自然排序后生成；
+- 状态记在 `localStorage['msp-connect']`，也可用 `?connect=ring` 直接打开；
+- 切换连法会重新跑一次力导向并自动取景；`physics=0` 时只改连线、不动位置；
+- 边数 > 40 时不再逐条画「已连接」标签，避免放大后满屏标签；
+- **千级全连接做了保护**：1000 节点全连接是 49.95 万条边，边数 > 600 时合并成
+  「已连接 / 已发现」两条路径绘制，单次最多画 3 万条（按步长抽样），状态栏会写
+  「499500 条连接（抽样显示 30000）」；边数 > 2 万时不再运行力导向，拖拽/平移时
+  暂时只画节点，避免卡死；
+- 状态栏会显示当前连法的边数（`… · 100 在线 · 180 条连接`）。
 
 ## 触摸与一体机
 
