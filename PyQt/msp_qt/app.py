@@ -56,6 +56,9 @@ def run(args) -> int:
         QMessageBox.critical(None, "找不到 HTML", str(exc))
         return 2
 
+    if args.verbose:
+        print(f"[msp-qt] HTML 目录：{html_dir}", flush=True)
+
     icon_path = html_dir / "web" / "favicon.svg"
     if icon_path.is_file():
         app.setWindowIcon(QIcon(str(icon_path)))

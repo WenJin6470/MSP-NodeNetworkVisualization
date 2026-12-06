@@ -21,3 +21,9 @@ Thumbs.db
 
 # PyQt 容器自检产物
 PyQt/artifacts/
+
+# Nuitka 打包产物（exe 通过 GitHub Releases 发布）
+PyQt/build/
+PyQt/dist/
+PyQt/dist-standalone/
+nuitka-crash-report.xml
