@@ -26,6 +26,17 @@
         </button>
         <div class="network-menu" id="networkMenu" role="listbox" aria-label="选择要展示的节点网络" hidden></div>
       </div>
+      <label class="connect" title="节点之间的连边方式（只影响本页显示，不写回数据）">
+        <span class="connect-label">连法</span>
+        <select class="connect-select" id="connectMode" aria-label="节点连边方式">
+          <option value="overlay">声明边</option>
+          <option value="grid">网格</option>
+          <option value="ring">环形</option>
+          <option value="chain">链式</option>
+          <option value="star">星型</option>
+          <option value="full">全连接</option>
+        </select>
+      </label>
       <button class="physics-toggle" id="physicsToggle" type="button" aria-pressed="true"
               title="开关力导向布局（关闭后节点位置固定）">
         <span class="physics-dot"></span><span>力学</span>

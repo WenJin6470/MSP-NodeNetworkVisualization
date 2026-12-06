@@ -171,6 +171,39 @@ button, input { font-family: inherit; }
   border-radius: 999px;
 }
 .network-option[aria-selected="true"] .network-option-count { color: var(--blue-deep); background: #d9e8f9; }
+
+/* 连法：节点之间怎么连（声明边 / 网格 / 环形 / 链式 / 星型 / 全连接） */
+.connect {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.connect:hover { border-color: var(--line-strong); }
+.connect:focus-within { border-color: var(--blue-dark); box-shadow: 0 0 0 3px rgba(74, 120, 184, 0.12); }
+.connect-label {
+  padding-right: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  border-right: 1px solid var(--line);
+  white-space: nowrap;
+}
+.connect-select {
+  height: 100%;
+  padding: 0 2px 0 0;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  background: transparent;
+  border: 0;
+  outline: none;
+  cursor: pointer;
+}
 .btn {
   padding: 8px 13px;
   color: #fff;
@@ -441,6 +474,8 @@ body { -webkit-user-select: none; user-select: none; }
   .network { height: 44px; }
   .network-option { min-height: 44px; padding: 11px 12px; font-size: 13px; }
   .network-option-count { font-size: 11px; }
+  .connect { height: 44px; }
+  .connect-select { font-size: 13px; }
   .search { padding: 10px 12px; }
   .search input { font-size: 13px; }
   .chip { padding: 5px 10px; font-size: 11px; }

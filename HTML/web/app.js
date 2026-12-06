@@ -18,12 +18,17 @@
   const listSummary = $('#listSummary');
   const viewButtons = ['#viewGraph', '#viewList'].map((selector) => $(selector));
   const physicsToggle = $('#physicsToggle');
+  const connectSelect = $('#connectMode');
   const statusText = $('#statusText');
   const updatedText = $('#updatedText');
   const liveDot = $('#liveDot');
   const channels = $('#channels');
 
   const FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+  //: 边数超过这个值就不跑力导向（1000 节点全连接 ≈ 50 万条边，一帧都跑不完）
+  const PHYSICS_EDGE_LIMIT = 20000;
+  //: 单次最多光栅化多少条边；千级全连接有 49.95 万条，全画会卡死/崩溃
+  const MAX_DRAWN_EDGES = 30000;
   const COLORS = {
     focus: '#d9534f',
     focusBorder: '#a94442',
@@ -73,6 +78,9 @@
     pendingHash: null,
     coarse: false,
     viewMode: 'graph',
+    // 连法：overlay 用服务端声明边；其余模式按节点在本页生成，只影响显示
+    connect: 'overlay',
+    rawEdges: [],
     // 力导向只在“预热”阶段运行：稳定后冻结，避免节点一直漂、取景失效
     // 力导向：physics 是用户开关；physicsActive 表示当前还在迭代
     physics: true,
@@ -80,6 +88,7 @@
     settleFrames: 0,
     simFrames: 0,
     simSignature: '',
+    edgeSignature: '',
   };
 
   // 触摸交互：活动指针 + 双指缩放状态
@@ -109,6 +118,18 @@
   function initialPosition(node, index, total) {
     const base = BASE_POSITIONS[node.id] || BASE_POSITIONS[node.node_id] || null;
     if (base) return { x: base[0], y: base[1], vx: 0, vy: 0 };
+    // 大图（几百到上千节点）先摆成网格，比圆形挤在一起更可读，也给静态布局一个像样的初始位置
+    if (total > 30) {
+      const cols = Math.ceil(Math.sqrt(total));
+      const rows = Math.ceil(total / cols);
+      const gap = 70;
+      return {
+        x: ((index % cols) - (cols - 1) / 2) * gap,
+        y: (Math.floor(index / cols) - (rows - 1) / 2) * gap,
+        vx: 0,
+        vy: 0,
+      };
+    }
     const angle = (index / Math.max(1, total)) * Math.PI * 2;
     return { x: Math.cos(angle) * 240, y: Math.sin(angle) * 180, vx: 0, vy: 0 };
   }
@@ -135,13 +156,27 @@
       }
     });
 
-    // 节点集合变了才重新预热布局；单纯状态刷新不搅动画面
-    const nodeSignature = state.nodes.map((node) => node.id).sort().join('|');
-    if (nodeSignature !== state.simSignature) {
-      state.simSignature = nodeSignature;
-      wakePhysics();
+    // 节点或边集合变了才重新预热布局；单纯状态刷新不搅动画面
+    // 生成边（网格/环形/…/全连接）只在节点集合、在线状态或连法变化时重建：
+    // 1000 节点全连接是 49.95 万条边，每 5 秒重造一次会直接卡死。
+    state.rawEdges = data.edges || [];
+    if (state.connect === 'overlay') {
+      state.edges = computeEdges(state.nodes, 'overlay', state.rawEdges);
+      const signature = currentEdgeSignature();
+      state.edgeSignature = signature;
+      if (signature !== state.simSignature) {
+        state.simSignature = signature;
+        wakePhysics();
+      }
+    } else {
+      const inputSignature = currentEdgeSignature();
+      if (inputSignature !== state.edgeSignature) {
+        state.edgeSignature = inputSignature;
+        state.edges = computeEdges(state.nodes, state.connect, state.rawEdges);
+        state.simSignature = `${inputSignature}#${state.edges.length}`;
+        wakePhysics();
+      }
     }
-    state.edges = (data.edges || []).map((edge) => ({ ...edge }));
     state.graph = data;
     syncNetworkOptions();
 
@@ -186,7 +221,8 @@
     try {
       const data = await fetchJSON('api/graph');
       mergeGraph(data);
-      if (details.hidden) draw();
+      // 轮询刷新后主动重绘（画布不再每帧重画，空闲时省 CPU）
+      draw();
     } catch (error) {
       statusText.textContent = `连接失败：${error.message}`;
       liveDot.classList.remove('online');
@@ -232,7 +268,9 @@
     const rangeX = Math.max(1, maxX - minX);
     const rangeY = Math.max(1, maxY - minY);
     const pad = 110;
-    const k = Math.max(0.45, Math.min(1.3, (width - pad) / rangeX, (height - pad) / rangeY));
+    // 百节点级联图需要更小的下限，否则整张图会被视口裁掉；上千节点再放宽一档
+    const minK = shown.length > 400 ? 0.18 : 0.3;
+    const k = Math.max(minK, Math.min(1.3, (width - pad) / rangeX, (height - pad) / rangeY));
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
     state.transform = {
@@ -265,6 +303,94 @@
     return state.edges.filter((edge) => shown.has(edge.source) && shown.has(edge.target));
   }
 
+  // --- 连法（节点之间怎么连） -------------------------------------------
+  // overlay：直接用服务端（topology.json / 自动边）下发的边；
+  // 其余模式只影响本页渲染：按 channel 分组，节点按 node_id 排序后生成边。
+  const CONNECT_MODES = ['overlay', 'grid', 'ring', 'chain', 'star', 'full'];
+
+  function compareNodeOrder(a, b) {
+    return String(a.node_id || a.id).localeCompare(
+      String(b.node_id || b.id), 'zh-CN', { numeric: true });
+  }
+
+  function generatedEdges(nodes, mode) {
+    const groups = new Map();
+    for (const node of nodes) {
+      const key = node.channel || '未分组';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(node);
+    }
+    const edges = [];
+    const add = (a, b) => {
+      const connected = a.status === 'online' && b.status === 'online';
+      edges.push({
+        id: `${mode}:${a.id}~${b.id}`,
+        source: a.id,
+        target: b.id,
+        label: null,
+        channel: a.channel || null,
+        kind: connected ? 'connected' : 'discovered',
+        status: connected ? 'connected' : 'discovered',
+      });
+    };
+    for (const list of groups.values()) {
+      const sorted = list.slice().sort(compareNodeOrder);
+      const count = sorted.length;
+      if (count < 2) continue;
+      if (mode === 'full') {
+        for (let i = 0; i < count; i += 1) {
+          for (let j = i + 1; j < count; j += 1) add(sorted[i], sorted[j]);
+        }
+      } else if (mode === 'star') {
+        for (let i = 1; i < count; i += 1) add(sorted[0], sorted[i]);
+      } else if (mode === 'chain' || mode === 'ring') {
+        for (let i = 0; i < count - 1; i += 1) add(sorted[i], sorted[i + 1]);
+        if (mode === 'ring') add(sorted[count - 1], sorted[0]);
+      } else if (mode === 'grid') {
+        const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
+        for (let i = 0; i < count; i += 1) {
+          if (i + 1 < count && (i + 1) % cols !== 0) add(sorted[i], sorted[i + 1]);
+          if (i + cols < count) add(sorted[i], sorted[i + cols]);
+        }
+      }
+    }
+    return edges;
+  }
+
+  function computeEdges(nodes, mode, rawEdges) {
+    if (mode === 'overlay') return (rawEdges || []).map((edge) => ({ ...edge }));
+    return generatedEdges(nodes, mode);
+  }
+
+  // 生成边的“输入签名”：节点集合 + 在线状态 + 连法。
+  // 不含逐条边 id，避免 50 万条边每次轮询都排序。
+  function currentEdgeSignature() {
+    const nodeSignature = state.nodes.map((node) => node.id).sort().join('|');
+    if (state.connect === 'overlay') {
+      return `overlay#${nodeSignature}#${state.edges.map((edge) => edge.id).sort().join('|')}`;
+    }
+    const statusSignature = state.nodes
+      .map((node) => (node.status === 'online' ? '1' : '0')).join('');
+    return `${state.connect}#${nodeSignature}#${statusSignature}`;
+  }
+
+  function setConnectMode(mode, options = {}) {
+    state.connect = CONNECT_MODES.includes(mode) ? mode : 'overlay';
+    if (connectSelect) connectSelect.value = state.connect;
+    state.edges = computeEdges(state.nodes, state.connect, state.rawEdges);
+    // 同步签名：否则下一轮轮询会认为边变了，把刚跑起来的布局重置掉
+    state.edgeSignature = currentEdgeSignature();
+    state.simSignature = state.connect === 'overlay'
+      ? state.edgeSignature
+      : `${state.edgeSignature}#${state.edges.length}`;
+    updateStatus();
+    if (!details.hidden && state.selected) showDetails(state.selected, { silent: true });
+    if (options.silent) return;
+    try { localStorage.setItem('msp-connect', state.connect); } catch { /* 隐私模式忽略 */ }
+    wakePhysics();
+    if (state.nodes.length) draw();
+  }
+
   function updateStatus() {
     const shown = visibleNodes();
     const online = shown.filter((node) => node.status === 'online').length;
@@ -273,9 +399,13 @@
     const viewLabel = { global: '全局', 'local-only': '仅本机', 'overlay-only': '仅静态配置' }[graph.view] || '';
     const devices = Array.isArray(graph.devices) ? graph.devices.length : 0;
     const deviceText = devices ? ` · ${devices} 台设备` : '';
+    const edgeCount = visibleEdges().length;
+    const edgeText = edgeCount > MAX_DRAWN_EDGES
+      ? `${edgeCount} 条连接（抽样显示 ${MAX_DRAWN_EDGES}）`
+      : `${edgeCount} 条连接`;
     statusText.textContent = state.network === 'all'
-      ? `${viewLabel ? viewLabel + deviceText + ' · ' : ''}${state.nodes.length} 个节点 · ${channelCount} 条通道 · ${online} 在线`
-      : `${state.network} · ${shown.length} 个节点 · ${online} 在线`;
+      ? `${viewLabel ? viewLabel + deviceText + ' · ' : ''}${state.nodes.length} 个节点 · ${channelCount} 条通道 · ${online} 在线 · ${edgeText}`
+      : `${state.network} · ${shown.length} 个节点 · ${online} 在线 · ${edgeText}`;
     updatedText.textContent = `更新 ${formatTime(graph.generated_at)}`;
     liveDot.classList.toggle('online', online > 0);
   }
@@ -444,6 +574,11 @@
   }
 
   function wakePhysics() {
+    // 边太多时力导向没有意义：50 万条边 + 50 万对节点，一帧就能把主线程占满
+    if (state.edges.length > PHYSICS_EDGE_LIMIT) {
+      state.physicsActive = false;
+      return;
+    }
     state.simFrames = 0;
     state.settleFrames = 0;
     state.physicsActive = true;
@@ -475,49 +610,59 @@
     const byId = new Map(shownNodes.map((node) => [node.id, node]));
 
     // Edges first.
-    for (const edge of shownEdges) {
-      const source = byId.get(edge.source);
-      const target = byId.get(edge.target);
-      if (!source || !target) continue;
-      const a = screenPoint(source);
-      const b = screenPoint(target);
-      const connected = edge.kind === 'connected';
-      const dim = state.query && !isMatch(source) && !isMatch(target);
-      ctx.save();
-      ctx.globalAlpha = dim ? 0.12 : 0.85;
-      ctx.strokeStyle = connected ? COLORS.edge : COLORS.discovered;
-      ctx.lineWidth = connected ? 1.8 : 1.2;
-      ctx.setLineDash(connected ? [] : [5, 6]);
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-      ctx.restore();
-
-      if (k > 0.5) {
-        const mx = (a.x + b.x) / 2;
-        const my = (a.y + b.y) / 2;
-        const label = edge.label || (connected ? '已连接' : '已发现');
+    // 千级全连接有几十万条边：合成两条路径一次 stroke，避免逐条 save/stroke；
+    // 拖拽/平移时先跳过边（只画节点），松手后再补画一次，交互不卡。
+    const denseEdges = shownEdges.length > 600;
+    const skipEdges = shownEdges.length > PHYSICS_EDGE_LIMIT && (state.pan || state.drag);
+    if (denseEdges) {
+      if (!skipEdges) drawDenseEdges(sampleEdges(shownEdges, MAX_DRAWN_EDGES), byId);
+    } else {
+      for (const edge of shownEdges) {
+        const source = byId.get(edge.source);
+        const target = byId.get(edge.target);
+        if (!source || !target) continue;
+        const a = screenPoint(source);
+        const b = screenPoint(target);
+        const connected = edge.kind === 'connected';
+        const dim = state.query && !isMatch(source) && !isMatch(target);
         ctx.save();
-        ctx.font = `${10 + (state.coarse ? 1 : 0)}px ${FONT}`;
-        const textWidth = ctx.measureText(label).width;
-        const boxWidth = textWidth + 14;
-        const boxHeight = 18;
-        ctx.fillStyle = COLORS.labelBg;
-        ctx.strokeStyle = connected ? '#cfe0f1' : '#e3ebf4';
-        ctx.lineWidth = 1;
-        roundRect(ctx, mx - boxWidth / 2, my - boxHeight / 2, boxWidth, boxHeight, 5);
-        ctx.fill();
+        ctx.globalAlpha = dim ? 0.12 : 0.85;
+        ctx.strokeStyle = connected ? COLORS.edge : COLORS.discovered;
+        ctx.lineWidth = connected ? 1.8 : 1.2;
+        ctx.setLineDash(connected ? [] : [5, 6]);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
         ctx.stroke();
-        ctx.fillStyle = connected ? '#4f739b' : '#8a9aab';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, mx, my + 0.5);
         ctx.restore();
+
+        // 边太多时不再逐条写“已连接”，否则放大后满屏标签
+        if (k > 0.5 && shownEdges.length <= 40) {
+          const mx = (a.x + b.x) / 2;
+          const my = (a.y + b.y) / 2;
+          const label = edge.label || (connected ? '已连接' : '已发现');
+          ctx.save();
+          ctx.font = `${10 + (state.coarse ? 1 : 0)}px ${FONT}`;
+          const textWidth = ctx.measureText(label).width;
+          const boxWidth = textWidth + 14;
+          const boxHeight = 18;
+          ctx.fillStyle = COLORS.labelBg;
+          ctx.strokeStyle = connected ? '#cfe0f1' : '#e3ebf4';
+          ctx.lineWidth = 1;
+          roundRect(ctx, mx - boxWidth / 2, my - boxHeight / 2, boxWidth, boxHeight, 5);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = connected ? '#4f739b' : '#8a9aab';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, mx, my + 0.5);
+          ctx.restore();
+        }
       }
     }
 
     // Nodes.
+    const denseNodes = shownNodes.length > 300;
     for (const node of shownNodes) {
       const point = screenPoint(node);
       const radius = nodeRadius(node) * k;
@@ -540,9 +685,11 @@
       ctx.beginPath();
       ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
       ctx.fillStyle = selected ? COLORS.focus : online ? COLORS.online : COLORS.offline;
-      ctx.shadowColor = 'rgba(38, 64, 94, 0.22)';
-      ctx.shadowBlur = selected ? 18 : 9;
-      ctx.shadowOffsetY = 3;
+      if (!denseNodes) {
+        ctx.shadowColor = 'rgba(38, 64, 94, 0.22)';
+        ctx.shadowBlur = selected ? 18 : 9;
+        ctx.shadowOffsetY = 3;
+      }
       ctx.fill();
       ctx.shadowColor = 'transparent';
       ctx.shadowBlur = 0;
@@ -564,7 +711,10 @@
     }
 
     // Labels on top.
+    // 节点很多时不画标签，否则上千段文字糊成一片；悬停/选中的节点仍然显示。
+    const denseLabels = shownNodes.length > 300;
     for (const node of shownNodes) {
+      if (denseLabels && node.id !== state.selected && node.id !== state.hover) continue;
       const point = screenPoint(node);
       const radius = nodeRadius(node) * k;
       const dim = state.query && !isMatch(node);
@@ -582,6 +732,41 @@
       }
       ctx.restore();
     }
+  }
+
+  //: 大图批量画边：同一类边合成一条路径，只 stroke 一次。
+  function drawDenseEdges(edges, byId) {
+    for (const connected of [true, false]) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = connected ? COLORS.edge : COLORS.discovered;
+      ctx.lineWidth = connected ? 1.4 : 1.1;
+      ctx.setLineDash(connected ? [] : [5, 6]);
+      for (const edge of edges) {
+        if ((edge.kind === 'connected') !== connected) continue;
+        const source = byId.get(edge.source);
+        const target = byId.get(edge.target);
+        if (!source || !target) continue;
+        const a = screenPoint(source);
+        const b = screenPoint(target);
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  //: 边太多时按固定步长抽样，光栅化只画 MAX_DRAWN_EDGES 条
+  function sampleEdges(edges, limit) {
+    if (edges.length <= limit) return edges;
+    const stride = edges.length / limit;
+    const out = [];
+    for (let i = 0; i < edges.length && out.length < limit; i += stride) {
+      out.push(edges[Math.floor(i)]);
+    }
+    return out;
   }
 
   function roundRect(context, x, y, width, height, radius) {
@@ -991,9 +1176,11 @@
   }
 
   //: 布局预算：最多迭代约 5 秒（60fps）；提前静稳则立即停止
+  //: 上千节点时 O(n²) 太慢，把帧数预算压到 60，避免页面长时间卡住
   const SETTLE_ENERGY = 1.5;
   const SETTLE_FRAMES = 20;
   const MAX_SIM_FRAMES = 300;
+  const MAX_SIM_FRAMES_LARGE = 60;
 
   function loop() {
     if (state.viewMode === 'graph') {
@@ -1003,7 +1190,8 @@
         const energy = state.nodes.reduce(
           (sum, node) => sum + Math.hypot(node.vx || 0, node.vy || 0), 0);
         state.settleFrames = energy < SETTLE_ENERGY ? state.settleFrames + 1 : 0;
-        if (state.settleFrames >= SETTLE_FRAMES || state.simFrames >= MAX_SIM_FRAMES) {
+        const budget = state.nodes.length > 400 ? MAX_SIM_FRAMES_LARGE : MAX_SIM_FRAMES;
+        if (state.settleFrames >= SETTLE_FRAMES || state.simFrames >= budget) {
           state.physicsActive = false;
           for (const node of state.nodes) {
             node.vx = 0;
@@ -1012,8 +1200,8 @@
           // 用户正在拖拽/平移时不要抢镜头
           if (!state.drag && !state.pan) fitView();
         }
+        draw();
       }
-      draw();
     }
     requestAnimationFrame(loop);
   }
@@ -1044,6 +1232,9 @@
       button.addEventListener('click', () => setView(button.dataset.view));
     });
     physicsToggle.addEventListener('click', () => setPhysics(!state.physics));
+    if (connectSelect) {
+      connectSelect.addEventListener('change', () => setConnectMode(connectSelect.value));
+    }
     listTable.addEventListener('click', (event) => {
       const row = event.target.closest('[data-node-id]');
       if (row) selectNode(row.dataset.nodeId);
@@ -1133,6 +1324,10 @@
     try { savedPhysics = localStorage.getItem('msp-physics'); } catch { /* 隐私模式忽略 */ }
     setPhysics((params.get('physics') || savedPhysics) !== '0', { silent: true });
 
+    let savedConnect = null;
+    try { savedConnect = localStorage.getItem('msp-connect'); } catch { /* 隐私模式忽略 */ }
+    setConnectMode(params.get('connect') || savedConnect || 'overlay', { silent: true });
+
     // 触摸设备：放大命中半径、标签字号，并切到触摸提示文案
     const coarseQuery = window.matchMedia('(pointer: coarse)');
     const applyCoarse = (matches) => {
@@ -1159,7 +1354,8 @@
 
   // 仅用于自动化验证（?debug=1），生产页面不暴露
   if (new URLSearchParams(window.location.search).get('debug') === '1') {
-    window.__msp = { state, hitNode, screenPoint, selectNode, selectNetwork, visibleNodes, activePointers };
+    window.__msp = { state, hitNode, screenPoint, selectNode, selectNetwork, visibleNodes,
+      setConnectMode, activePointers };
   }
 
   boot();
